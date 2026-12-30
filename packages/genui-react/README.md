@@ -94,18 +94,40 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 
 这些图表使用宿主的 `--chart-1` 至 `--chart-5` 颜色变量。浏览器按容器宽度调整刻度，在服务端或没有 `ResizeObserver` 时按 360 像素的默认宽度布局。
 
-## 搜索与排序
+饼图和环形图可点按扇区或图例。用 Tab 聚焦图例后，方向键、Home 和 End 可切换读数，Esc 回到总览。切换年份时，同名季度的选择会保留。环形图使用非负值计算占比。
+
+`Chart.data` 可直接绑定数组，如 `"data":"{{records}}"`。与表格相同，绑定数据中的字符串按原文显示。直接在组件中声明的行仍可逐格使用表达式。柱状图、折线图、面积图、饼图和环形图在没有指定 `series` 时可以用 `yKey` 选择数值列。
+
+长图表会提示显示范围，统计量按显示的数据计算。常规上限为 40 条，水平条形图 16 条、雷达图与热力图 12 条、漏斗图 10 条、瀑布图 14 条、矩形树图 20 条。需要完整统计时先聚合数据，或使用可分页表格。
+
+## 表单校验
+
+```jsonl
+{"type":"Checklist","props":{"id":"books","label":"本周书目","items":["气象笔记","远方的灯塔","午后书店"],"minSelected":1,"maxSelected":2}}
+{"type":"Input","props":{"id":"note","label":"笔记","multiline":true,"maxLength":80}}
+{"type":"Button","props":{"action":"submit","label":"保存计划"}}
+```
+
+在 `GenUI` 上传入 `onSubmit`。提交时只校验这张卡片内当前显示的内置字段。首次失败会聚焦第一个需要修改的控件，提示随输入更新。重置会清除提示。校验不会阻止切换标签、修改状态或单独调用工具。
+
+- `Input` 支持 `required`、`minLength` 和 `maxLength`。必填与最短长度忽略首尾空白，最长长度按原文计算。长度按 Unicode 码点计数。选填字段允许留空。
+- `Select` 和 `Checklist` 支持 `required`。多选与清单可指定正整数 `minSelected`、`maxSelected`，仅统计当前选项中的不同选择。
+- 客户端校验用于改善填写体验。宿主仍需按业务约束检查提交内容，包括隐藏字段和按钮附加的数据。
+
+## 搜索、排序与分页
 
 从 `0.1.3` 开始，`Table.search` 可以绑定输入框，`Table.rows` 可以绑定状态中的对象数组。示例中的进度列接受 0 到 100 的数字或百分比字符串。
 
 ```jsonl
-{"state":{"books":[{"title":"回到天文台","progress":"9%"},{"title":"湖畔的气象站","progress":85}]}}
+{"state":{"books":[{"title":"回到天文台","progress":"9%"},{"title":"湖畔的气象站","progress":85},{"title":"星期三的邮局","progress":31}]}}
 {"type":"Input","props":{"id":"query","label":"查找书目","description":"清空输入后显示全部书目"}}
-{"type":"Table","props":{"caption":"在读","search":"{{query}}","rows":"{{books}}","columns":[{"key":"title","label":"书名"},{"key":"progress","label":"进度","align":"right","format":"progress"}]}}
+{"type":"Table","props":{"caption":"在读","pageSize":2,"search":"{{query}}","rows":"{{books}}","columns":[{"key":"title","label":"书名"},{"key":"progress","label":"进度","align":"right","format":"progress"}]}}
 ```
 
 - 搜索只匹配显示列，忽略大小写及全半角差异。显式声明 `columns` 可限制显示字段。绑定的数组按数据处理，单元格里的 `{{...}}` 不会再次求值。
 - 点击表头可切换升序、降序。数字、千分位与百分比按数值排列，空值在两种顺序中都排在最后。设置 `sortable: false` 可关闭排序。
+- 从 `0.1.4` 开始，可选的 `pageSize` 指定每页条数，支持绑定数值。省略或传入无效值时显示全部结果。表格先搜索、排序，再分页。结果只有一页时隐藏翻页按钮。
+- 改变关键词、排序或每页条数时回到第一页。数据减少使当前页超出范围时，自动显示新的最后一页。切换标签后，卡片按表格元素 ID 恢复排序和页码。这两个值只在当前卡片内保存，不会写进表单或共享状态。重置卡片会清空它们。
 - 用 Tab 进入单选组或标签栏，左右方向键切换，Home 和 End 跳至首尾。单选组也支持上下键，多选项仍可以逐个聚焦。带 `id` 的标签栏初始值取第一项的标识，显式提供的状态优先。
 
 ## 在一张卡片中组合组件

@@ -6,6 +6,9 @@ import { Brand } from './brand.js'
 const pages = [320, 410, 370, 545, 615, 455, 680, 590, 480, 705, 550, 760]
 const prior = [270, 315, 295, 420, 365, 415, 590, 490, 510, 430, 555, 595]
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+const quarters = (values: number[]) => ['第一季度', '第二季度', '第三季度', '第四季度'].map((quarter, i) => ({
+  quarter, pages: sum(values.slice(i * 3, i * 3 + 3)),
+}))
 const goal = 500
 const total = sum(pages)
 const completed = pages.filter(n => n >= goal).length
@@ -24,6 +27,13 @@ export const reportLines = [
     series: [{ key: 'current', label: '今年' }, { key: 'prior', label: '去年' }],
     threshold: goal, thresholdLabel: '月目标 ' + goal + ' 页' } },
   { type: 'Text', props: { content: '点选月份查看读数，或用 Tab 选中图表后按左右方向键。' } },
+  { state: { currentQuarters: quarters(pages), priorQuarters: quarters(prior) },
+    computed: { share: "year == 'prior' ? priorQuarters : currentQuarters" } },
+  { type: 'Segmented', props: { id: 'year', label: '季度分布', options: [
+    { value: 'current', label: '今年' }, { value: 'prior', label: '去年' },
+  ] } },
+  { type: 'Chart', props: { title: '各季度阅读量占比', chartType: 'donut',
+    data: '{{share}}', xKey: 'quarter', yKey: 'pages', unit: '页' } },
 ].map(row => JSON.stringify(row))
 
 export function Report() {

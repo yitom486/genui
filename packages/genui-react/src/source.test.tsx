@@ -49,3 +49,25 @@ it('reports committed previews only and skips rendering unchanged partial chunks
     vi.unstubAllGlobals()
   }
 })
+
+it('does not repaint a committed preview for empty patch lists while typing the next record', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = vi.fn(() => <span>稳定</span>)
+  const catalog = { Item: render }
+  const show = (tail: string) => act(() => root.render(
+    <GenUI bare cardId="stable" streaming patches={[]} catalog={catalog} source={'{"type":"Item"}\n' + tail} />,
+  ))
+  try {
+    show('')
+    const calls = render.mock.calls.length
+    show('{"')
+    show('{"type":"')
+    expect(render).toHaveBeenCalledTimes(calls)
+    expect(host.textContent).toBe('稳定')
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

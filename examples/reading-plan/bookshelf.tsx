@@ -25,7 +25,7 @@ const catalog = {
       { value: 'all', label: '全部' }, { value: 'reading', label: '在读' }, { value: 'done', label: '已读完' },
     ] } },
     { type: 'Table', props: {
-      caption: '我的书目', search: '{{query}}', rows: '{{visibleBooks}}',
+      caption: '我的书目', pageSize: 4, search: '{{query}}', rows: '{{visibleBooks}}',
       columns: [
         { key: 'title', label: '书名' }, { key: 'genre', label: '分类' },
         { key: 'pages', label: '页数', align: 'right' }, { key: 'progress', label: '进度', align: 'right', format: 'progress' },
@@ -38,14 +38,15 @@ const catalog = {
 const plan = {
   type: 'Stack', props: { gap: 'lg' }, children: [
     { type: 'Card', props: { title: '这周想继续读哪几本？' }, children: [
-      { type: 'Checklist', props: { id: 'picks', label: '从在读书目中选择', items: titles
+      { type: 'Checklist', props: { id: 'picks', label: '选 1 至 2 本在读书目', minSelected: 1, maxSelected: 2, items: titles
         .filter(book => book.read < book.pages)
         .map(book => ({ id: book.title, label: book.title, note: '还剩 ' + (book.pages - book.read) + ' 页' })) } },
     ] },
     { type: 'Select', props: { id: 'time', label: '阅读时段', defaultValue: '晚间', options: ['清晨', '午休', '晚间'] } },
-    { type: 'Input', props: { id: 'note', label: '阅读笔记', multiline: true,
-      placeholder: '记下想读的章节或要讨论的问题', description: '切换标签会保留笔记，重置或刷新后清空。' } },
+    { type: 'Input', props: { id: 'note', label: '阅读笔记', multiline: true, maxLength: 80,
+      placeholder: '记下想读的章节或要讨论的问题', description: '选填，最多 80 个字符。计划只保留在当前页面。' } },
     { type: 'Callout', props: { title: '本周计划', content: '{{count(picks) > 0 ? time : "还未选书"}} · 已选 {{count(picks)}} 本' } },
+    { type: 'Button', props: { label: '保存本周计划', action: 'submit' } },
   ],
 }
 
@@ -60,6 +61,7 @@ export const bookshelfSource = [
 
 export function Bookshelf() {
   const [reset, setReset] = useState(0)
+  const [saved, setSaved] = useState<{ titles: string[], slot: string, note: string }>()
   const [dark, setDark] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
   return (
     <div className={'report min-h-screen bg-background text-foreground' + (dark ? ' dark' : '')}>
@@ -69,7 +71,7 @@ export function Bookshelf() {
           <div className="flex gap-1">
             <Button size="sm" variant="ghost" onClick={() => setDark(!dark)}>{dark ? '浅色' : '深色'}</Button>
             <Button size="sm" variant="outline" className="rounded-full border-border px-4"
-              onClick={() => setReset(n => n + 1)}>重置示例</Button>
+              onClick={() => { setSaved(undefined); setReset(n => n + 1) }}>重置示例</Button>
           </div>
         </header>
         <section className="flex items-end justify-between gap-4 py-6 sm:py-8">
@@ -85,7 +87,18 @@ export function Bookshelf() {
           </div>
         </section>
         <GenUI key={reset} bare cardId="bookshelf" source={bookshelfSource}
+          onSubmit={({ state }) => setSaved({
+            titles: Array.isArray(state.picks) ? state.picks.map(String) : [],
+            slot: String(state.time ?? ''), note: String(state.note ?? '').trim(),
+          })}
           className="[&_[role=tablist]]:mb-5 [&_[role=tablist]]:pb-2 [&_[role=tab]]:px-4 [&_[role=tab]]:text-sm" />
+        {saved && (
+          <section role="status" className="mt-5 space-y-2 rounded-xl border border-border bg-card p-4 text-sm wrap-anywhere">
+            <h2 className="font-semibold text-primary">已保存的计划 · {saved.slot}</h2>
+            <p>{saved.titles.map(title => '《' + title + '》').join('、')}</p>
+            {saved.note && <p className="whitespace-pre-wrap text-muted-foreground">{saved.note}</p>}
+          </section>
+        )}
         <footer className="mt-7 border-t border-border pt-4 text-xs text-muted-foreground">模拟书目 · 搜索与笔记仅在本页处理</footer>
       </main>
     </div>

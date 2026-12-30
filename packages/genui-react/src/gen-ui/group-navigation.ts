@@ -1,10 +1,14 @@
 import type { KeyboardEvent } from 'react'
 
+export function isShortcut(event: KeyboardEvent) {
+  return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing
+}
+
 /** Keep one tab stop per group. Reuse the normal click path for selection and state updates. */
 export function moveSelection(event: KeyboardEvent<HTMLButtonElement>) {
   const current = event.currentTarget
   const group = current.parentElement
-  if (!group || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
+  if (!group || isShortcut(event)) return
   const radio = current.getAttribute('role') === 'radio'
   const selector = radio ? '[role="radio"]' : '[role="tab"]'
   const items = Array.from(group.querySelectorAll<HTMLButtonElement>(selector)).filter(el => !el.disabled)

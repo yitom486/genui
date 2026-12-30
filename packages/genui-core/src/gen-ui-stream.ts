@@ -1,6 +1,7 @@
 import {
   FORBIDDEN_GEN_UI_KEYS,
   GEN_UI_CHROME_MODES,
+  GEN_UI_MAX_DEPTH,
   GEN_UI_MAX_EXPR_CHARS,
   GEN_UI_MAX_ID_CHARS,
   flattenGenUiElementIntoMap,
@@ -382,6 +383,7 @@ function parseWhole(trimmed: string, defaultTitle: string, closed: boolean): Gen
 }
 
 interface StreamDocument {
+  standalone: Set<string>
   meta: StreamMeta
   elements: Record<string, GenUiElement>
   state: Record<string, unknown>
@@ -396,13 +398,60 @@ interface StreamDocument {
 
 function createDocument(title: string): StreamDocument {
   return {
-    meta: { title }, elements: {}, state: {}, computed: {}, syntax: [], diagnostics: [],
+    standalone: new Set(), meta: { title }, elements: {}, state: {}, computed: {}, syntax: [], diagnostics: [],
     appliedLines: 0, hasExplicitRootId: false, lineCount: 0, offset: 0,
   }
 }
 
+// Inline children have no independent lifetime. Keep only those reachable from
+// an emitted row, an explicit root, or a reference in the incoming replacement.
+function pruneInline(doc: StreamDocument, elements: StreamDocument['elements'], replacing: string, references: Set<string>) {
+  const keep = new Set([...doc.standalone, ...references])
+  if (doc.meta.explicitRoot) keep.add(doc.meta.explicitRoot)
+  for (const id of keep) {
+    if (id === replacing) continue
+    for (const child of elements[id]?.children ?? []) keep.add(child)
+  }
+  for (const id of Object.keys(elements)) {
+    if (!keep.has(id)) delete elements[id]
+  }
+}
+
+function collectReferences(raw: unknown, refs: Set<string>, depth = 1) {
+  if (depth > GEN_UI_MAX_DEPTH || !isPlainGenUiObject(raw)) return
+  const children = Array.isArray(raw.children) ? raw.children : [raw.children]
+  for (const child of children) {
+    if (typeof child === 'string') refs.add(child.trim())
+    else if (isPlainGenUiObject(child)) collectReferences(child, refs, depth + 1)
+  }
+}
+
+function writeElement(
+  doc: StreamDocument, id: string, raw: unknown, path: string, reserved: Set<string>, batchRefs?: Set<string>,
+) {
+  const replacingChildren = Boolean(doc.elements[id]?.children?.length)
+  // Flattening writes descendants first. Stage nested edits so a bad child
+  // cannot leak valid siblings or discard the previous version of the row.
+  const staged = replacingChildren || (isPlainGenUiObject(raw) && raw.children !== undefined)
+  const elements = staged ? { ...doc.elements } : doc.elements
+  if (replacingChildren) {
+    const refs = batchRefs ?? new Set(reserved)
+    if (!batchRefs) collectReferences(raw, refs)
+    pruneInline(doc, elements, id, refs)
+  }
+  const error = flattenGenUiElementIntoMap(id, raw, elements, reserved, doc.diagnostics, path)
+  if (error) {
+    doc.diagnostics.push(error)
+    return false
+  }
+  doc.elements = elements
+  doc.standalone.add(id)
+  if (id === 'root') doc.hasExplicitRootId = true
+  return true
+}
+
 function applyLines(doc: StreamDocument, input: string, closed: boolean) {
-  const { meta: acc, elements, state, computed, diagnostics } = doc
+  const { meta: acc, state, computed, diagnostics } = doc
   const lines = input.match(/[^\n]*\n|[^\n]+$/g) ?? []
   const previousErrors = doc.syntax.length
   const { records, consumed } = extractJsonObjectRecords(lines, closed, doc.syntax, doc.lineCount)
@@ -417,7 +466,12 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
     if (parsed.op === 'remove' && typeof parsed.id === 'string') {
       const targetId = parsed.id.trim()
       if (targetId) {
+        const elements = doc.elements
+        const hadChildren = elements[targetId]?.children?.length
         delete elements[targetId]
+        doc.standalone.delete(targetId)
+        if (targetId === 'root') doc.hasExplicitRootId = false
+        if (hadChildren) pruneInline(doc, elements, targetId, new Set())
         for (const el of Object.values(elements)) {
           if (!el.children?.length) continue
           const nextChildren = el.children.filter((cid) => cid !== targetId)
@@ -475,24 +529,15 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
       if (typeof parsed.root === 'string' && parsed.root.trim()) {
         acc.explicitRoot = parsed.root.trim()
       }
-      const reservedIds = new Set(Object.keys(elements))
-      for (const k of Object.keys(parsed.elements)) {
-        if (k.trim()) reservedIds.add(k.trim())
-      }
-      for (const [rawId, rawEl] of Object.entries(parsed.elements)) {
+      const entries = Object.entries(parsed.elements)
+      const reserved = new Set(entries.map(([key]) => key.trim()))
+      // A reference keeps an existing child alive but must not reserve its name
+      // against an inline declaration in the very same batch.
+      const refs = new Set(reserved)
+      for (const [, rawEl] of entries) collectReferences(rawEl, refs)
+      for (const [rawId, rawEl] of entries) {
         const elId = rawId.trim()
-        if (!elId) continue
-        if (elId === 'root') doc.hasExplicitRootId = true
-        const err = flattenGenUiElementIntoMap(
-          elId,
-          rawEl,
-          elements,
-          reservedIds,
-          diagnostics,
-          `line:${lineNo}.elements.${elId}`,
-          1,
-        )
-        if (err) diagnostics.push(err)
+        if (elId) writeElement(doc, elId, rawEl, `line:${lineNo}.elements.${elId}`, reserved, refs)
       }
       consumed = true
     }
@@ -510,29 +555,10 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
           : typeof elementCandidate.id === 'string' && elementCandidate.id.trim()
             ? elementCandidate.id.trim()
             : ''
-      if (explicitId === 'root') {
-        doc.hasExplicitRootId = true
-      }
       const rawId = explicitId || `el_${lineNo}`
-
-      const reservedIds = new Set(Object.keys(elements))
-      reservedIds.add(rawId)
-      if (acc.explicitRoot) reservedIds.add(acc.explicitRoot)
-
-      const err = flattenGenUiElementIntoMap(
-        rawId,
-        elementCandidate,
-        elements,
-        reservedIds,
-        diagnostics,
-        `line:${lineNo}`,
-        1,
-      )
-      if (err) {
-        diagnostics.push(err)
-      } else {
-        consumed = true
-      }
+      const reserved = new Set([rawId])
+      if (acc.explicitRoot) reserved.add(acc.explicitRoot)
+      if (writeElement(doc, rawId, elementCandidate, `line:${lineNo}`, reserved)) consumed = true
     }
 
     if (consumed) {
@@ -703,14 +729,24 @@ export function createGenUiStreamParser(options: { defaultTitle?: string } = {})
 
   function update(next: string, { closed = false } = {}): GenUiStreamResult {
     if (finished && closed && source === next && result) return result
-    if (finished || !next.startsWith(preview)) reset()
+    if (finished) reset()
+    else if (!next.startsWith(preview)) {
+      // A model can rewrite uncommitted lines of a pretty-printed object.
+      const committed = preview.slice(0, doc.offset)
+      // A lone envelope can regain whole-document semantics after a retraction.
+      if (doc.appliedLines >= 2 && !doc.syntax.length && next.startsWith(committed)) preview = committed
+      else reset()
+    }
     source = next
     if (closed) {
       // Two independent, well-formed records rule out a single tree or envelope.
       // The scanner leaves any partial multiline object at doc.offset.
       if (doc.appliedLines >= 2 && doc.syntax.length === 0) {
-        applyLines(doc, next.slice(doc.offset), true)
-        result = snapshot(doc, true)
+        const tail = next.slice(doc.offset)
+        if (!result?.spec || tail.trim()) {
+          applyLines(doc, tail, true)
+          result = snapshot(doc, true)
+        }
       } else {
         result = parseGenUiStream(next, { closed: true, defaultTitle: title })
       }

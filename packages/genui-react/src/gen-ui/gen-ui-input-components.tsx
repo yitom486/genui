@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowUpRight, Check, Copy, Loader2, RotateCcw, Send, Wrench } from 'lucide-react'
 import { Button } from '../primitives/button.js'
+import { choiceError, textError, useFieldFeedback } from './form-validation.js'
 import { moveSelection } from './group-navigation.js'
 import { cn } from '../primitives/cn.js'
 import { num, rStr, str } from './gen-ui-helpers.js'
@@ -66,6 +67,8 @@ export function SelectComp({ id: elId, props, runtime }: GenUiComponentProps) {
   const cur = runtime.state[fieldId]
   const isActive = (v: string) => (multi ? (Array.isArray(cur) ? cur.includes(v) : false) : cur === v)
 
+  const feedback = useFieldFeedback(choiceError(props,
+    options.filter(opt => isActive(opt.value)).map(opt => opt.value), options.length, multi))
   const focusIndex = multi ? -1 : Math.max(0, options.findIndex(opt => isActive(opt.value)))
   const toggle = (v: string) => {
     if (multi) {
@@ -76,8 +79,9 @@ export function SelectComp({ id: elId, props, runtime }: GenUiComponentProps) {
   }
 
   return (
-    <div className="min-w-0 space-y-1.5" role={multi ? 'group' : 'radiogroup'} aria-label={label || fieldId}>
-      {label ? <p className="text-xs font-medium text-foreground/90 wrap-anywhere">{label}</p> : null}
+    <div className="min-w-0 space-y-1.5" role={multi ? 'group' : 'radiogroup'} aria-label={label || fieldId}
+      aria-required={!multi && props.required === true || undefined} {...feedback.attributes}>
+      {label ? <p className="text-xs font-medium text-foreground/90 wrap-anywhere">{label}{props.required === true && '（必选）'}</p> : null}
       <div className="flex flex-wrap gap-1.5">
         {options.map((opt, index) => {
           const active = isActive(opt.value)
@@ -104,6 +108,7 @@ export function SelectComp({ id: elId, props, runtime }: GenUiComponentProps) {
           )
         })}
       </div>
+      {feedback.error}
     </div>
   )
 }
@@ -145,23 +150,26 @@ export function InputComp({ id: elId, props, runtime }: GenUiComponentProps) {
   const placeholder = str(props.placeholder)
   const multiline = props.multiline === true
   const val = str(runtime.state[fieldId], str(props.defaultValue))
+  const feedback = useFieldFeedback(textError(props, val, label), description ? inputId + '-hint' : undefined)
   const attributes = {
     id: inputId,
+    ...feedback.attributes,
     'aria-label': label ? undefined : placeholder || fieldId,
-    'aria-describedby': description ? inputId + '-hint' : undefined,
+    'aria-required': props.required === true || undefined,
     value: val,
     placeholder,
-    className: 'block w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring/20 motion-safe:transition-colors',
+    className: 'block w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground aria-invalid:border-destructive focus:border-primary focus:ring-2 focus:ring-ring/20 motion-safe:transition-colors',
   }
   return (
     <div className="min-w-0 space-y-1.5 wrap-anywhere">
-      {label && <label htmlFor={inputId} className="block text-xs font-medium text-foreground">{label}</label>}
+      {label && <label htmlFor={inputId} className="block text-xs font-medium text-foreground">{label}{props.required === true && '（必填）'}</label>}
       {multiline ? (
         <textarea {...attributes} rows={3} onChange={e => runtime.setField(fieldId, e.target.value)} />
       ) : (
         <input {...attributes} type="text" onChange={e => runtime.setField(fieldId, e.target.value)} />
       )}
       {description && <p id={inputId + '-hint'} className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
+      {feedback.error}
     </div>
   )
 }
@@ -182,14 +190,17 @@ export function ChecklistComp({ id: elId, props, runtime }: GenUiComponentProps)
     props.showProgress === false
       ? false
       : props.showProgress === true || items.length >= 3
-  const checkedCount = items.reduce((acc, item) => acc + (checked.includes(item.id) ? 1 : 0), 0)
+  const selected = items.filter(item => checked.includes(item.id))
+  const checkedCount = selected.length
+  const feedback = useFieldFeedback(choiceError(props, selected.map(item => item.id), items.length, true))
   const progressPct = items.length > 0 ? Math.round((checkedCount / items.length) * 100) : 0
   return (
-    <div className="min-w-0 space-y-1.5" data-testid="gen-ui-checklist">
+    <div className="min-w-0 space-y-1.5" data-testid="gen-ui-checklist"
+      role="group" aria-label={label || fieldId} {...feedback.attributes}>
       {label || (showProgress && items.length > 0) ? (
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-medium text-foreground/90">{label || '进度'}</span>
+            <span className="font-medium text-foreground/90">{label || '进度'}{props.required === true && '（必选）'}</span>
             <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
               {checkedCount} / {items.length}
             </span>
@@ -248,6 +259,7 @@ export function ChecklistComp({ id: elId, props, runtime }: GenUiComponentProps)
           )
         })}
       </div>
+      {feedback.error}
     </div>
   )
 }

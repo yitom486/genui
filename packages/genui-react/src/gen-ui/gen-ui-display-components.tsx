@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -15,11 +15,13 @@ import {
   Minus,
   RefreshCw,
 } from 'lucide-react'
+import { Button } from '../primitives/button.js'
+import { useTableView } from './table-view.js'
 import { cn } from '../primitives/cn.js'
-import { cellText, progressValue, tableColumns, tableRows, visibleRows, type TableSort } from './table-data.js'
+import { cellText, progressValue, tableColumns, visibleRows } from './table-data.js'
 import { GenUiChart, type GenUiChartSeries } from './gen-ui-chart.js'
 import { resolveGenUiValue } from '@yitom/genui-core/expression'
-import { num, rNum, rStr, renderGenUiRichText, renderInlineFormattedText, str } from './gen-ui-helpers.js'
+import { num, rNum, rStr, resolveRows, renderGenUiRichText, renderInlineFormattedText, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
 
 export function TextComp({ props, runtime }: GenUiComponentProps) {
@@ -319,17 +321,35 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
   )
 }
 
-export function TableComp({ props, runtime }: GenUiComponentProps) {
+export function TableComp({ id, props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
   const captionId = useId()
+  const tableId = useId()
   const caption = rStr(props.caption, scope)
   const search = rStr(props.search, scope).trim()
-  const rows = useMemo(() => tableRows(props.rows, scope), [props.rows, scope])
+  const rows = useMemo(() => resolveRows(props.rows, scope), [props.rows, scope])
   const columns = useMemo(() => tableColumns(props.columns, rows), [props.columns, rows])
   const sortable = props.sortable !== false
-  const [sort, setSort] = useState<TableSort | null>(null)
+  const size = rNum(props.pageSize, scope, 0)
+  const pageSize = Number.isSafeInteger(size) && size > 0 ? size : 0
+  const [view, setView] = useTableView(id)
+  const sort = view?.sort
   const active = sortable && sort && columns.some(c => c.key === sort.key) ? sort : null
   const shown = useMemo(() => visibleRows(rows, columns, search, active), [rows, columns, search, active])
+  const pageCount = pageSize ? Math.ceil(shown.length / pageSize) : 1
+  const page = view && view.search === search && view.pageSize === pageSize && view.sort === active
+    ? Math.min(view.page, Math.max(0, pageCount - 1))
+    : 0
+  const start = page * pageSize
+  const visible = pageSize ? shown.slice(start, start + pageSize) : shown
+
+  // Persist a clamped page or invalidated sort so it cannot reappear on later patches.
+  useEffect(() => {
+    if (view && (view.page !== page || view.sort !== active)) {
+      setView({ page, sort: active, search, pageSize })
+    }
+  }, [view, page, active, search, pageSize, setView])
+
   if (!columns.length && !caption && props.search === undefined) return null
 
   return (
@@ -343,7 +363,7 @@ export function TableComp({ props, runtime }: GenUiComponentProps) {
         </div>
       )}
       <div className="overflow-x-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-        <table aria-labelledby={caption ? captionId : undefined} className="w-full border-separate border-spacing-0 text-left">
+        <table id={tableId} aria-labelledby={caption ? captionId : undefined} className="w-full border-separate border-spacing-0 text-left">
           <thead>
             <tr>
               {columns.map(col => {
@@ -355,7 +375,9 @@ export function TableComp({ props, runtime }: GenUiComponentProps) {
                       col.right && 'text-right', dir ? 'text-primary' : 'text-muted-foreground', !sortable && 'py-2.5')}>
                     {sortable ? (
                       <button type="button"
-                        onClick={() => setSort({ key: col.key, dir: dir === 'asc' ? 'desc' : 'asc' })}
+                        onClick={() => setView({
+                          sort: { key: col.key, dir: dir === 'asc' ? 'desc' : 'asc' }, page: 0, search, pageSize,
+                        })}
                         className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1 rounded-sm align-middle hover:text-primary focus-visible:outline-2 focus-visible:outline-ring">
                         <span className="max-w-40 wrap-anywhere">{col.label}</span>
                         <Icon aria-hidden className={cn('size-3 shrink-0', !dir && 'opacity-65')} />
@@ -367,7 +389,7 @@ export function TableComp({ props, runtime }: GenUiComponentProps) {
             </tr>
           </thead>
           <tbody>
-            {shown.map(({ row, index }) => (
+            {visible.map(({ row, index }) => (
               <tr key={index} className="group/row">
                 {columns.map(col => {
                   const text = cellText(row, col)
@@ -392,6 +414,28 @@ export function TableComp({ props, runtime }: GenUiComponentProps) {
           </tbody>
         </table>
       </div>
+      {pageCount > 1 && (
+        <nav aria-label={caption ? caption + '分页' : '表格分页'}
+          className="flex flex-wrap items-center justify-between gap-1 border-t border-border/60 px-2 py-1.5 @xs:px-3">
+          <Button type="button" variant="ghost" size="sm" focusableWhenDisabled
+            className="px-2 text-xs aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+            aria-controls={tableId} disabled={page === 0}
+            onClick={() => setView({ page: page - 1, sort: active, search, pageSize })}>
+            上一页
+          </Button>
+          <span role="status" aria-atomic="true" className="text-muted-foreground tabular-nums">
+            <span className="sr-only">第 {page + 1} 页，共 {pageCount} 页</span>
+            <span aria-hidden>{page + 1} / {pageCount}</span>
+            <span className="hidden @sm:inline"> · 第 {start + 1}–{start + visible.length} 条</span>
+          </span>
+          <Button type="button" variant="ghost" size="sm" focusableWhenDisabled
+            className="px-2 text-xs aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+            aria-controls={tableId} disabled={page + 1 >= pageCount}
+            onClick={() => setView({ page: page + 1, sort: active, search, pageSize })}>
+            下一页
+          </Button>
+        </nav>
+      )}
       {!shown.length && (
         <p className="px-3 py-6 text-center text-muted-foreground">{search && rows.length ? '没有匹配的记录' : '暂无数据'}</p>
       )}
@@ -401,23 +445,7 @@ export function TableComp({ props, runtime }: GenUiComponentProps) {
 
 export function ChartComp({ props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
-  const rawData = Array.isArray(props.data) ? (props.data as Array<Record<string, unknown>>) : []
-  const data = useMemo(
-    () =>
-      rawData.map((row) => {
-        if (!row || typeof row !== 'object') return row
-        let changed = false
-        const out: Record<string, unknown> = { ...row }
-        for (const [k, v] of Object.entries(row)) {
-          if (typeof v === 'string' && v.includes('{{')) {
-            out[k] = resolveGenUiValue(v, scope)
-            changed = true
-          }
-        }
-        return changed ? out : row
-      }),
-    [rawData, scope],
-  )
+  const data = useMemo(() => resolveRows(props.data, scope), [props.data, scope])
   const series = Array.isArray(props.series) ? (props.series as GenUiChartSeries[]) : undefined
   const thresholdKey = typeof props.thresholdKey === 'string' ? props.thresholdKey.trim() : ''
   const rawThreshold = thresholdKey && thresholdKey in scope ? scope[thresholdKey] : resolveGenUiValue(props.threshold, scope)

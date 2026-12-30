@@ -1,10 +1,3 @@
-/** A missing observation breaks a line. A measured zero stays on the baseline. */
-export function measurement(value: unknown): number | null {
-  const raw = typeof value === 'string' ? value.replace(/[,%\s]/g, '') : value
-  const n = typeof raw === 'string' && raw ? Number(raw) : raw
-  return typeof n === 'number' && Number.isFinite(n) ? n : null
-}
-
 export function chartScale(values: Array<number | null>) {
   let low = 0
   let high = 0

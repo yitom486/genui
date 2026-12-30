@@ -15,6 +15,7 @@
   --color-muted: #e2ece6;
   --color-muted-foreground: #526963;
   --color-border: #d5dfdb;
+  --color-destructive: #ae3728;
   --color-ring: var(--color-primary);
   --color-accent: var(--color-muted);
   --color-accent-foreground: var(--color-ink);
@@ -23,6 +24,8 @@
 .report {
   --chart-1: #00765d;
   --chart-2: #6473c1;
+  --chart-3: #d99638;
+  --chart-4: #b75a7e;
   --destructive: #c4682d;
 }
 
@@ -41,5 +44,8 @@
   --color-ring: #8de1c0;
   --chart-1: #8de1c0;
   --chart-2: #a6afff;
+  --chart-3: #ffc784;
+  --chart-4: #ef9db6;
+  --color-destructive: #ffad9d;
   --destructive: #ffc784;
 }

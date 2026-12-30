@@ -18,6 +18,7 @@ describe('component definitions', () => {
       expect(prompt).toContain('Weather({ city: string, temperature: number, cloudy?: boolean })')
       expect(prompt).toContain('查看某个城市的气温')
       expect(prompt).toContain('Stack(')
+      expect(prompt).toContain('pageSize?: number')
     }
     expect(library.accepts('Weather', { city: '上海', temperature: 0, cloudy: false })).toBe(true)
     expect(library.accepts('Weather', { city: '上海', temperature: NaN })).toBe(false)

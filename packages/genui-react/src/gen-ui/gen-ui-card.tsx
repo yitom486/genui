@@ -19,6 +19,8 @@ import {
 } from '../primitives/result-card.js'
 import { DEFAULT_GEN_UI_CATALOG } from './gen-ui-catalog.js'
 import { evaluateGenUiComputed, evaluateGenUiCondition, resolveGenUiValue } from '@yitom/genui-core/expression'
+import { firstInvalidField, ShowValidation } from './form-validation.js'
+import { TableViews, useCardTableViews } from './table-view.js'
 import { useGenUiScope } from '../scope.js'
 import {
   collectInitialGenUiState,
@@ -234,6 +236,7 @@ function GenUiCardInstance({
   const mergedInitialStateRef = useRef(mergedInitialState)
   mergedInitialStateRef.current = mergedInitialState
   const [state, setState] = useState<GenUiState>(mergedInitialState)
+  const tableViews = useCardTableViews(result.spec.elements)
   const scopeStore = useGenUiScope()
   const sharedScopeName = result.spec.sharedScope?.trim() || undefined
   const activeScope = sharedScopeName && scopeStore ? scopeStore : null
@@ -310,6 +313,8 @@ function GenUiCardInstance({
   const submittedTimerRef = useRef<number | null>(null)
   const callingToolRef = useRef(false)
   const [callingToolButtonId, setCallingToolButtonId] = useState<string | null>(null)
+  const fields = useRef<HTMLDivElement>(null)
+  const [showValidation, setShowValidation] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const mountedRef = useRef(false)
@@ -350,12 +355,15 @@ function GenUiCardInstance({
   const resetState = useCallback(() => {
     if (streaming) return
     dirtyRef.current = true
+    tableViews.clear()
+    setShowValidation(false)
+    setSubmittedButtonId(null)
     setState(mergedInitialState)
     if (activeScope && sharedScopeName) {
       activeScope.resetScope(sharedScopeName, mergedInitialState)
     }
     setSubmitError(null)
-  }, [activeScope, mergedInitialState, sharedScopeName, streaming])
+  }, [activeScope, mergedInitialState, sharedScopeName, streaming, tableViews])
 
   const patchState = useCallback((patch: Record<string, unknown>) => {
     if (streaming) return
@@ -370,6 +378,14 @@ function GenUiCardInstance({
   const submit = useCallback(
     async (extraPayload?: Record<string, unknown>, buttonLabel?: string, buttonId?: string) => {
       if (streaming || prompting || submittingRef.current || !onSubmit) return
+      const invalid = firstInvalidField(fields.current)
+      setShowValidation(Boolean(invalid))
+      if (invalid) {
+        setSubmitError(null)
+        setSubmittedButtonId(null)
+        invalid.focus()
+        return
+      }
       const selections = normalizeGenUiSelections({ ...effectiveState, ...extraPayload })
       if (new TextEncoder().encode(JSON.stringify(selections)).length > GEN_UI_MAX_SUBMIT_BYTES) {
         setSubmitError('提交数据超过 8KiB，请精简选项后重试')
@@ -528,7 +544,7 @@ function GenUiCardInstance({
   const isPureChipsRoot = rootEl?.type === 'ActionChips'
 
   const innerContent = (
-    <>
+    <TableViews.Provider value={tableViews}>
       {submitError ? (
         <p role="alert" className="mb-2 text-xs text-destructive">
           {submitError}
@@ -541,19 +557,21 @@ function GenUiCardInstance({
             <div className="h-9 w-full animate-pulse rounded-lg bg-muted/45 motion-reduce:animate-none" />
           </div>
         ) : (
-          <div className="min-w-0">
-            {renderGenUiElement(
-              result.spec.root,
-              result.spec.elements,
-              mergedCatalog,
-              runtime,
-              new Set<string>(),
-              0,
-            )}
+          <div className="min-w-0" ref={fields} data-gen-ui-fields="">
+            <ShowValidation.Provider value={showValidation}>
+              {renderGenUiElement(
+                result.spec.root,
+                result.spec.elements,
+                mergedCatalog,
+                runtime,
+                new Set<string>(),
+                0,
+              )}
+            </ShowValidation.Provider>
           </div>
         )}
       </GenUiErrorBoundary>
-    </>
+    </TableViews.Provider>
   )
 
   const body = enableZoom ? (

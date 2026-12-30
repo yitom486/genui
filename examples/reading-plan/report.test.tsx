@@ -23,6 +23,12 @@ it('switches the built-in chart locally and restores the default report on repla
     expect(chart()).toBe('line')
     click('柱状图')
     expect(chart()).toBe('bar')
+    const donut = host.querySelector('[data-chart-type="donut"]')!
+    expect(donut.querySelector('svg text')?.textContent).toBe('6480')
+    act(() => donut.querySelector('button')!.click())
+    expect(donut.querySelector('svg text')?.textContent).toBe('17.0%')
+    click('去年')
+    expect(donut.querySelector('svg text')?.textContent).toBe('16.8%')
     click('深色')
     expect(host.querySelector('.report.dark')).toBeTruthy()
     click('重播生成过程')

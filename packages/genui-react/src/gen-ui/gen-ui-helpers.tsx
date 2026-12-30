@@ -25,6 +25,20 @@ export function rNum(v: unknown, scope: Record<string, unknown>, fallback: numbe
   return num(resolveGenUiValue(v, scope), fallback)
 }
 
+export function resolveRows(raw: unknown, scope: Record<string, unknown>): Record<string, unknown>[] {
+  const rows = resolveGenUiValue(raw, scope)
+  if (!Array.isArray(rows)) return []
+  const valid = rows.filter((row): row is Record<string, unknown> =>
+    row !== null && typeof row === 'object' && !Array.isArray(row))
+  // State (including tool output) is data. Only templates in the spec are expressions.
+  if (typeof raw === 'string') return valid
+  return valid.map(row => {
+    const entries = Object.entries(row)
+    if (!entries.some(([, v]) => typeof v === 'string' && v.includes('{{'))) return row
+    return Object.fromEntries(entries.map(([key, value]) => [key, resolveGenUiValue(value, scope)]))
+  })
+}
+
 export function gapClass(gap: unknown): string {
   if (gap === 'sm') return 'gap-1.5'
   if (gap === 'lg') return 'gap-4'

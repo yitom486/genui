@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GenUI } from '../source.js'
 
@@ -93,6 +94,138 @@ it('drops invalid sort columns on a stream update and preserves the empty table 
   expect(host.querySelector('th')?.textContent).toBe('name')
   expect(host.querySelector('th button')).toBeNull()
   expect(host.textContent).toContain('暂无数据')
+})
+
+function press(label: string) {
+  const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)
+  if (!button) throw new Error('Missing button ' + label)
+  act(() => button.click())
+}
+
+it('renders just the first page on the server, keeping controls out of single-page tables', () => {
+  const ssr = (pageSize: number) => renderToStaticMarkup(<GenUI bare source={JSON.stringify({
+    type: 'Table', props: { rows: books, pageSize, columns: ['name'] },
+  })} />)
+  const html = ssr(2)
+  expect(html).toContain('>B<')
+  expect(html).not.toContain('>C<')
+  expect(html).toContain('下一页')
+  expect(ssr(4)).not.toContain('下一页')
+})
+
+it('keeps two tables independent even when their columns and data match', () => {
+  const props = { rows: books, pageSize: 2 }
+  render({ id: 'one', type: 'Table', props }, { id: 'two', type: 'Table', props })
+  press('pages')
+  expect(names()).toEqual(['C', 'D', 'A', 'B'])
+  press('下一页')
+  expect(names()).toEqual(['A', 'B', 'A', 'B'])
+  expect(host.querySelectorAll('th[aria-sort]')).toHaveLength(1)
+  const tables = host.querySelectorAll('table')
+  expect(tables[0]!.id).not.toBe(tables[1]!.id)
+})
+
+it('retains sort in a tab without emitting a form state change', () => {
+  const change = vi.fn()
+  const source = JSON.stringify({ type: 'Tabs', props: { tabs: ['书目', '计划'] }, children: [
+    { id: 'list', type: 'Table', props: { rows: books } },
+    { type: 'Text', props: { content: '内容' } },
+  ] })
+  act(() => root.render(<GenUI bare source={source} onStateChange={change} />))
+  press('pages')
+  expect(names()).toEqual(['C', 'D', 'A', 'B'])
+  press('计划')
+  expect(names()).toEqual([])
+  press('书目')
+  expect(names()).toEqual(['C', 'D', 'A', 'B'])
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('forgets a removed sort column even when it reappears', () => {
+  const table = (columns: string[]) => render({ id: 'list', type: 'Table', props: { columns, rows: books } })
+  table(['name', 'pages'])
+  press('pages')
+  table(['name'])
+  table(['name', 'pages'])
+  expect(names()).toEqual(['A', 'B', 'C', 'D'])
+  expect(host.querySelector('[aria-sort]')).toBeNull()
+})
+
+it('paginates after filtering and global sorting, resetting the page on query or sort changes', () => {
+  render(
+    { type: 'Input', props: { id: 'q', label: '查找' } },
+    { type: 'Table', props: { caption: '书目', rows: books, search: '{{q}}', pageSize: 2 } },
+  )
+  expect(names()).toEqual(['A', 'B'])
+  const nav = host.querySelector('nav[aria-label="书目分页"]')!
+  expect(nav.textContent).toContain('1 / 2')
+  const prev = nav.querySelector('button')!
+  const next = nav.querySelector<HTMLButtonElement>('button:last-child')!
+  expect(prev.getAttribute('aria-disabled')).toBe('true')
+  next.focus()
+  press('下一页')
+  expect(document.activeElement === next).toBe(true)
+  expect(next.getAttribute('aria-disabled')).toBe('true')
+  press('下一页')
+  expect(next.getAttribute('aria-controls')).toBe(host.querySelector('table')?.id)
+  expect(names()).toEqual(['C', 'D'])
+  press('pages')
+  expect(names()).toEqual(['C', 'D'])
+  expect(nav.textContent).toContain('1 / 2')
+  press('下一页')
+  expect(names()).toEqual(['A', 'B'])
+  press('上一页')
+  expect(names()).toEqual(['C', 'D'])
+  press('下一页')
+  text('80')
+  expect(names()).toEqual(['C', 'D'])
+  expect(host.querySelector('nav')).toBeNull()
+  expect(host.textContent).toContain('2 / 4 条')
+  text('')
+  expect(names()).toEqual(['C', 'D'])
+})
+
+it('clamps a shortened last page, clears stale pages and supports bound page sizes', () => {
+  const table = (length: number, size: unknown) => render(
+    { state: { size } },
+    { id: 'list', type: 'Table', props: { rows: books.slice(0, length), pageSize: '{{size}}' } },
+  )
+  table(4, 1)
+  press('下一页')
+  press('下一页')
+  press('下一页')
+  expect(names()).toEqual(['D'])
+  table(2, 1)
+  expect(names()).toEqual(['B'])
+  table(4, 1)
+  expect(names()).toEqual(['B'])
+  table(4, 3)
+  expect(names()).toEqual(['A', 'B', 'C'])
+  press('下一页')
+  expect(names()).toEqual(['D'])
+  for (const invalid of [0, -1, 1.5, 'bad', true, null]) {
+    table(4, invalid)
+    expect(names()).toHaveLength(4)
+    expect(host.querySelector('nav')).toBeNull()
+  }
+})
+
+it('clears the local view on reset, element removal or a different card', () => {
+  const table = { id: 'list', type: 'Table', props: { rows: books, pageSize: 2 } }
+  const reset = { id: 'btn', type: 'Button', props: { action: 'reset', label: '重置' } }
+  render(table, reset)
+  press('name')
+  press('下一页')
+  act(() => host.querySelector<HTMLButtonElement>('[data-action="reset"]')!.click())
+  expect(names()).toEqual(['A', 'B'])
+  expect(host.querySelector('[aria-sort]')).toBeNull()
+  press('下一页')
+  render(reset)
+  render(table, reset)
+  expect(names()).toEqual(['A', 'B'])
+  press('下一页')
+  act(() => root.render(<GenUI bare source={JSON.stringify(table)} cardId="other" />))
+  expect(names()).toEqual(['A', 'B'])
 })
 
 it('connects text labels, hints and checklists to the right controls even across repeated fields', () => {

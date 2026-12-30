@@ -1,4 +1,4 @@
-import { resolveGenUiValue } from '@yitom/genui-core/expression'
+import { measurement } from './numeric-text.js'
 import { str } from './gen-ui-helpers.js'
 
 type Row = Record<string, unknown>
@@ -7,19 +7,6 @@ export type TableSort = { key: string, dir: 'asc' | 'desc' }
 
 function isRow(value: unknown): value is Row {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-export function tableRows(raw: unknown, scope: Row): Row[] {
-  const rows = resolveGenUiValue(raw, scope)
-  if (!Array.isArray(rows)) return []
-  const valid = rows.filter(isRow)
-  // State (including tool output) is data. Only templates in the spec are expressions.
-  if (typeof raw === 'string') return valid
-  return valid.map(row => {
-    const entries = Object.entries(row)
-    if (!entries.some(([, v]) => typeof v === 'string' && v.includes('{{'))) return row
-    return Object.fromEntries(entries.map(([key, value]) => [key, resolveGenUiValue(value, scope)]))
-  })
 }
 
 export function tableColumns(raw: unknown, rows: Row[]): Column[] {
@@ -54,13 +41,10 @@ function normalize(value: string) {
   return value.normalize('NFKC').toLowerCase()
 }
 
-const numeric = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i
-
 function sortValue(text: string) {
   const raw = normalize(text)
-  if (!numeric.test(raw)) return raw
-  const n = Number(raw.replace(/[,%]/g, ''))
-  if (!Number.isFinite(n)) return raw
+  const n = measurement(raw)
+  if (n === null) return raw
   return raw.endsWith('%') ? n / 100 : n
 }
 

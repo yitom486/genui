@@ -233,7 +233,7 @@ export function GenUiExtraChart({
   // ── 2. Horizontal Bar（水平条形图） ──
   if (kind === 'horizontalbar') {
     const primaryKey = series[0]?.key ?? 'value'
-    const rows = data.slice(0, 16)
+    const rows = data
     const maxV = Math.max(
       1,
       ...rows.map((r) => Math.max(0, ...series.map((s) => asNumber(r[s.key])))),
@@ -417,7 +417,7 @@ export function GenUiExtraChart({
 
   // ── 4. Radar（雷达图） ──
   if (kind === 'radar') {
-    const axes = data.slice(0, 12)
+    const axes = data
     const count = Math.max(3, axes.length)
     const cx = 140
     const cy = 112
@@ -604,7 +604,7 @@ export function GenUiExtraChart({
 
   // ── 6. Heatmap（热力矩阵） ──
   if (kind === 'heatmap') {
-    const rows = data.slice(0, 12)
+    const rows = data
     const cols = series.slice(0, 12)
     const vals = rows.flatMap((r) => cols.map((c) => asNumber(r[c.key])))
     const minV = Math.min(...vals)
@@ -683,7 +683,7 @@ export function GenUiExtraChart({
   // ── 7. Funnel（漏斗图） ──
   if (kind === 'funnel') {
     const primaryKey = series[0]?.key ?? 'value'
-    const stages = data.slice(0, 10).map((row, idx) => ({
+    const stages = data.map((row, idx) => ({
       label: String(row[xKey] ?? `阶段 ${idx + 1}`),
       value: Math.max(0, asNumber(row[primaryKey])),
       color: (typeof row.color === 'string' && row.color) || palette[idx % palette.length]!,
@@ -726,7 +726,7 @@ export function GenUiExtraChart({
   // ── 8. Waterfall（瀑布图） ──
   if (kind === 'waterfall') {
     const primaryKey = series[0]?.key ?? 'value'
-    const items = data.slice(0, 14)
+    const items = data
     let running = 0
     const bars = items.map((row, idx) => {
       const val = asNumber(row[primaryKey])
@@ -825,7 +825,7 @@ export function GenUiExtraChart({
   // ── 9. Treemap（矩形树图） ──
   if (kind === 'treemap') {
     const primaryKey = series[0]?.key ?? 'value'
-    const items = data.slice(0, 20).map((row, idx) => ({
+    const items = data.map((row, idx) => ({
       idx,
       label: String(row[xKey] ?? `#${idx + 1}`),
       value: Math.max(0, asNumber(row[primaryKey])),

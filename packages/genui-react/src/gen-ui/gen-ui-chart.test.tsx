@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { GenUI } from '../source.js'
 import { GenUiChart } from './gen-ui-chart.js'
 
 const months = Array.from({ length: 12 }, (_, i) => ({ month: '2026年' + (i + 1) + '月', pages: (i + 1) * 10 }))
@@ -133,4 +134,91 @@ it('infers a series introduced after the first row and shows an isolated point',
   const html = renderToStaticMarkup(<GenUiChart chartType="line" data={data} />)
   expect(html).toContain('<circle')
   expect(html).toContain('amount 暂无数据')
+})
+
+it('uses bound arrays as literal data, with a live inline series and explicit yKey', () => {
+  const source = [
+    { state: { secret: 'hidden', records: [null, [], { month: '{{secret}}', cost: 99, sales: 37 }], qty: 5 } },
+    { type: 'Chart', props: { xKey: 'month', yKey: 'sales', data: '{{records}}' } },
+    { type: 'Chart', props: { xKey: 'month', data: [{ month: 'May', sales: '{{qty * 2}}' }] } },
+  ].map(item => JSON.stringify(item)).join('\n')
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(<GenUI bare source={source} />)
+  const readings = Array.from(host.querySelectorAll('[role=slider]'), svg => svg.getAttribute('aria-valuetext'))
+  expect(readings).toEqual(['{{secret}}，sales 37', 'May，sales 10'])
+})
+
+it('supports keyboard, click and escape on a donut without losing precision or pinning a stale slice', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const render = (values: string[]) => act(() => root.render(
+    <GenUiChart chartType="donut" unit="克" data={values.map(name => ({ name, n: name === 'A' ? 0.001 : 0.003 }))} />,
+  ))
+  const buttons = () => Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+  const first = () => host.querySelector('svg text')?.textContent
+  const key = (target: Element, key: string) => act(() => {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  try {
+    render(['A', 'B'])
+    expect(first()).toBe('0.004')
+    expect(buttons()[0]?.textContent).toContain('0.001 克')
+    act(() => buttons()[0]!.click())
+    expect(first()).toBe('25.0%')
+    key(buttons()[0]!, 'ArrowDown')
+    expect(document.activeElement === buttons()[1]).toBe(true)
+    expect(first()).toBe('75.0%')
+    render(['B', 'A'])
+    expect(buttons()[0]?.getAttribute('aria-pressed')).toBe('true')
+    key(buttons()[0]!, 'Escape')
+    expect(first()).toBe('0.004')
+    act(() => { host.querySelector('path')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(first()).toBe('75.0%')
+    render(['A'])
+    expect(first()).toBe('0.001')
+    expect(host.querySelector('[aria-pressed=true]')).toBeNull()
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps finite pie geometry when valid numbers exceed the range of their sum', () => {
+  const data = [{ name: 'A', value: 1e308 }, { name: 'B', value: 1e308 }]
+  const html = renderToStaticMarkup(<GenUiChart chartType="donut" data={data} />)
+  expect(html).toContain('50.0%')
+  expect(html).not.toMatch(/NaN|Infinity/)
+})
+
+it('allows chart navigation shortcuts to pass through to the host', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    act(() => root.render(<GenUiChart data={months} />))
+    const svg = host.querySelector('svg')!
+    const event = new KeyboardEvent('keydown', { key: 'Home', ctrlKey: true, bubbles: true, cancelable: true })
+    act(() => { svg.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(false)
+    expect(svg.getAttribute('aria-valuenow')).toBe('12')
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([['line', 40], ['donut', 40], ['horizontalBar', 16], ['radar', 12], ['heatmap', 12],
+  ['funnel', 10], ['waterfall', 14], ['treemap', 20]] as const)('explains the displayed subset of a long %s chart', (kind, limit) => {
+  const data = Array.from({ length: 45 }, (_, i) => ({ name: 'Item ' + i, value: i + 1 }))
+  const render = (count: number) => renderToStaticMarkup(<GenUiChart data={data.slice(0, count)} chartType={kind} />)
+  expect(render(limit)).not.toContain('仅显示')
+  expect(render(45)).toContain('仅显示前 ' + limit + ' 条，共 45 条')
+})
+
+it('rejects malformed numeric separators instead of merging digits', () => {
+  const html = renderToStaticMarkup(<GenUiChart data={[{name:'A', n:1}, {name:'B', n:'1,2%3'}]} />)
+  expect(html).toContain('n 暂无数据')
 })

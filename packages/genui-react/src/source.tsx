@@ -34,16 +34,17 @@ export function GenUiSource({
     onParseResult(parsed)
   }, [onParseResult, parsed])
 
+  const relevantPatches = patches?.some(patch => patch.targetId === cardId) ? patches : undefined
   const present = useMemo(() => {
     let cur = toInlinePresentGenUi(cardId, parsed)
-    if (!cur || !patches?.length) return cur
-    for (const patchEnv of patches) {
+    if (!cur || !relevantPatches) return cur
+    for (const patchEnv of relevantPatches) {
       if (patchEnv.targetId !== cardId) continue
       const applied = applyPresentGenUiPatch(cur, patchEnv)
       if (applied.ok) cur = applied.value
     }
     return cur
-  }, [cardId, parsed, patches])
+  }, [cardId, parsed, relevantPatches])
 
   if (parsed.failed) {
     return (

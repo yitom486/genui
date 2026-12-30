@@ -1,5 +1,8 @@
+import { measurement } from './numeric-text.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { axisLabels, chartScale, lineRuns, measurement, tickLabel } from './chart-layout.js'
+import { axisLabels, chartScale, lineRuns, tickLabel } from './chart-layout.js'
+import { Button } from '../primitives/button.js'
+import { isShortcut } from './group-navigation.js'
 import { cn } from '../primitives/cn.js'
 import { GenUiExtraChart } from './gen-ui-chart-extra.js'
 
@@ -101,14 +104,37 @@ const EXTRA_CHART_KINDS = new Set([
   'treemap',
 ])
 
+const rowLimits = new Map([
+  ['horizontalbar', 16], ['radar', 12], ['heatmap', 12], ['funnel', 10], ['waterfall', 14], ['treemap', 20],
+])
+
 /**
  * 零外部重依赖、原生主题变量驱动的交互式 SVG 图表（支持 14 种主流图表）。
  * 同步渲染、无 ResizeObserver 零高陷阱，适配全部浅色/深色主题。
  */
-export function GenUiChart({
-  chartType = 'bar',
+export function GenUiChart(props: GenUiChartProps) {
+  const kind = (props.chartType || 'bar').toLowerCase().replace(/[\s_-]/g, '')
+  const limit = rowLimits.get(kind) ?? 40
+  const rows = useMemo(() => Array.isArray(props.data)
+    ? props.data.filter(row => row && typeof row === 'object' && !Array.isArray(row))
+    : [], [props.data])
+  const data = useMemo(() => rows.slice(0, limit), [rows, limit])
+  const chart = <ChartView {...props} kind={kind} data={data} />
+  if (rows.length <= limit || kind === 'gauge') return chart
+  return (
+    <div className="min-w-0 space-y-1.5">
+      {chart}
+      <p className="text-xs text-muted-foreground">
+        仅显示前 {limit} 条，共 {rows.length} 条。图中统计仅包含显示的数据。
+      </p>
+    </div>
+  )
+}
+
+function ChartView({
+  kind,
   title,
-  data,
+  data: safeData,
   xKey: xKeyProp,
   yKey,
   sizeKey,
@@ -121,12 +147,7 @@ export function GenUiChart({
   thresholdLabel,
   height: heightProp,
   className,
-}: GenUiChartProps) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
-  const kind = (chartType || 'bar').toLowerCase().replace(/[\s_-]/g, '')
-  const safeData = useMemo(() => Array.isArray(data)
-    ? data.slice(0, 40).filter(row => row && typeof row === 'object')
-    : [], [data])
+}: GenUiChartProps & { kind: string }) {
   const { xKey, series } = useMemo(() => {
     const declared = Array.isArray(seriesProp)
       ? seriesProp.filter(s => s && typeof s.key === 'string').map(s => ({
@@ -135,8 +156,9 @@ export function GenUiChart({
           color: typeof s.color === 'string' ? s.color : undefined,
         }))
       : undefined
-    return inferKeys(safeData, xKeyProp, declared)
-  }, [safeData, xKeyProp, seriesProp])
+    const explicit = !declared?.length && yKey && !EXTRA_CHART_KINDS.has(kind) ? [{ key: yKey }] : declared
+    return inferKeys(safeData, xKeyProp, explicit)
+  }, [safeData, xKeyProp, yKey, seriesProp, kind])
 
   const height = Math.min(360, Math.max(150, typeof heightProp === 'number' && Number.isFinite(heightProp) ? heightProp : 210))
 
@@ -179,80 +201,118 @@ export function GenUiChart({
 
   // ── Pie / Donut ──
   if (kind === 'pie' || kind === 'donut') {
-    const primaryKey = series[0]!.key
-    const slices = safeData.map((row, idx) => ({
-      label: String(row[xKey] ?? `#${idx + 1}`),
-      value: Math.max(0, asNumber(row[primaryKey])),
-      color: (typeof row.color === 'string' && row.color) || DEFAULT_PALETTE[idx % DEFAULT_PALETTE.length]!,
-    }))
-    const total = slices.reduce((sum, s) => sum + s.value, 0)
-    let cursor = 0
-    const arcs = slices.map((slice, idx) => {
-      const start = cursor
-      const share = total > 0 ? slice.value / total : 0
-      const sweep = share * 360
-      cursor += sweep
-      return { ...slice, idx, start, end: cursor, pct: (share * 100).toFixed(1) }
-    })
-    const active = hoverIdx != null ? arcs[hoverIdx] : null
-
-    return (
-      <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type={kind}>
-        {title ? <p className="mb-2 text-xs font-semibold text-foreground">{title}</p> : null}
-        <div className="flex flex-wrap items-center gap-4">
-          <svg viewBox="0 0 180 180" className="mx-auto w-40 max-w-full shrink-0 select-none" role="img" aria-label={title ?? '饼图'}>
-            {arcs.filter(arc => arc.value > 0).map((arc) => (
-              <path
-                key={`${arc.label}-${arc.idx}`}
-                d={describeArc(90, 90, hoverIdx === arc.idx ? 78 : 74, kind === 'donut' ? 42 : 0, arc.start, arc.end)}
-                fill={arc.color}
-                className="cursor-pointer motion-safe:transition-opacity motion-safe:duration-150"
-                opacity={hoverIdx == null || hoverIdx === arc.idx ? 0.92 : 0.45}
-                onMouseEnter={() => setHoverIdx(arc.idx)}
-                onMouseLeave={() => setHoverIdx(null)}
-              />
-            ))}
-            {kind === 'donut' ? (
-              <g textAnchor="middle">
-                <text x="90" y="86" className="fill-foreground text-[13px] font-semibold">
-                  {active ? `${active.pct}%` : formatNum(total)}
-                </text>
-                <text x="90" y="102" className="fill-muted-foreground text-[9px]">
-                  {active ? active.label.slice(0, 10) : '总计'}
-                </text>
-              </g>
-            ) : null}
-          </svg>
-          <ul className="min-w-0 flex-[1_1_140px] space-y-1.5 text-[11px]">
-            {arcs.map((arc) => (
-              <li
-                key={`${arc.label}-${arc.idx}`}
-                onMouseEnter={() => setHoverIdx(arc.idx)}
-                onMouseLeave={() => setHoverIdx(null)}
-                className={cn(
-                  'flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors',
-                  hoverIdx === arc.idx ? 'bg-muted/70' : '',
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="size-2.5 shrink-0 rounded-xs" style={{ backgroundColor: arc.color }} />
-                  <span className="truncate text-foreground/90">{arc.label}</span>
-                </span>
-                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                  {formatNum(arc.value)} ({arc.pct}%)
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    )
+    return <RadialChart kind={kind} title={title} data={safeData} xKey={xKey} yKey={series[0]!.key}
+      unit={unit} className={className} />
   }
 
   return (
     <CartesianChart kind={kind} title={title} data={safeData} xKey={xKey} series={series} height={height}
       unit={unit} threshold={Number.isFinite(threshold) ? threshold : undefined}
       thresholdLabel={thresholdLabel} className={className} />
+  )
+}
+
+type RadialProps = Pick<GenUiChartProps, 'title' | 'data' | 'className' | 'unit'> & {
+  kind: 'pie' | 'donut'
+  xKey: string
+  yKey: string
+}
+
+function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialProps) {
+  const [pinned, setPinned] = useState<string | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
+  const occurrences = new Map<string, number>()
+  const slices = data.map((row, i) => {
+    const label = String(row[xKey] ?? '#' + (i + 1))
+    const occurrence = occurrences.get(label) ?? 0
+    occurrences.set(label, occurrence + 1)
+    return {
+      id: occurrence + ':' + label, label, value: Math.max(0, asNumber(row[yKey])),
+      color: (typeof row.color === 'string' && row.color) || DEFAULT_PALETTE[i % DEFAULT_PALETTE.length]!,
+    }
+  })
+  // Normalize before summing so two finite measurements cannot overflow the sector geometry.
+  const scale = Math.max(...slices.map(s => s.value)) || 1
+  const sum = slices.reduce((acc, s) => acc + s.value / scale, 0)
+  const total = slices.reduce((acc, s) => acc + s.value, 0)
+  let cursor = 0
+  const arcs = slices.map(slice => {
+    const start = cursor
+    const share = sum ? slice.value / scale / sum : 0
+    cursor += 360 * share
+    return { ...slice, start, end: cursor, pct: (share * 100).toFixed(1) + '%' }
+  })
+  const selected = arcs.findIndex(s => s.id === pinned)
+  const active = arcs.find(s => s.id === hover) ?? arcs[selected]
+  useEffect(() => {
+    if (selected < 0) setPinned(null)
+  }, [selected])
+  const toggle = (id: string) => {
+    setHover(null)
+    setPinned(prev => prev === id ? null : id)
+  }
+  const name = title || (kind === 'pie' ? '饼图' : '环形图')
+
+  return (
+    <div className={cn('rounded-xl border border-border/70 bg-card p-3 @lg:p-4', className)}
+      data-testid="gen-ui-chart" data-chart-type={kind}>
+      {title && <p className="mb-2 text-sm font-semibold wrap-anywhere">{title}</p>}
+      <div className="flex flex-wrap items-center gap-4" onPointerLeave={() => setHover(null)}>
+        <svg viewBox="0 0 180 180" className="mx-auto w-40 max-w-full shrink-0 select-none" role="img" aria-label={name}>
+          {arcs.filter(arc => arc.value > 0).map(arc => (
+            <path key={arc.id} d={describeArc(90, 90, active === arc ? 78 : 74, kind === 'donut' ? 42 : 0, arc.start, arc.end)}
+              fill={arc.color} className="cursor-pointer motion-safe:transition-opacity"
+              opacity={!active || active === arc ? 0.92 : 0.45}
+              onPointerEnter={e => { if (e.pointerType === 'mouse') setHover(arc.id) }}
+              onPointerLeave={() => setHover(null)} onClick={() => toggle(arc.id)} />
+          ))}
+          {kind === 'donut' && (
+            <g textAnchor="middle" pointerEvents="none">
+              <text x="90" y="86" className="fill-foreground text-[13px] font-semibold">
+                {active?.pct ?? (Number.isFinite(total) ? tickLabel(Number(total.toPrecision(12))) : '—')}
+              </text>
+              <text x="90" y="102" className="fill-muted-foreground text-[10px]">
+                {active ? Array.from(active.label).slice(0, 6).join('') : '总计'}
+              </text>
+            </g>
+          )}
+        </svg>
+        <div role="group" aria-label={name + '图例'} className="min-w-0 flex-[1_1_160px] space-y-1">
+          {arcs.map((arc, index) => (
+            <Button key={arc.id} type="button" variant="ghost" size="sm"
+              tabIndex={index === Math.max(0, selected) ? 0 : -1} aria-pressed={selected === index}
+              onPointerEnter={e => { if (e.pointerType === 'mouse') setHover(arc.id) }}
+              onPointerLeave={() => setHover(null)} onClick={() => toggle(arc.id)}
+              onKeyDown={event => {
+                if (isShortcut(event)) return
+                let next: number
+                switch (event.key) {
+                  case 'Home': next = 0; break
+                  case 'End': next = arcs.length - 1; break
+                  case 'ArrowUp': case 'ArrowLeft': next = (index + arcs.length - 1) % arcs.length; break
+                  case 'ArrowDown': case 'ArrowRight': next = (index + 1) % arcs.length; break
+                  case 'Escape': next = -1; break
+                  default: return
+                }
+                event.preventDefault()
+                setHover(null)
+                setPinned(arcs[next]?.id ?? null)
+                event.currentTarget.parentElement?.querySelectorAll('button')[Math.max(0, next)]?.focus()
+              }}
+              className={cn('h-auto min-h-9 w-full flex-wrap justify-between gap-x-2 gap-y-0.5 px-2 py-1.5 text-xs whitespace-normal',
+                active === arc && 'bg-muted')}>
+              <span className="flex min-w-0 items-center gap-1.5 text-left wrap-anywhere">
+                <span className="size-2.5 shrink-0 rounded-xs" style={{ backgroundColor: arc.color }} />
+                {arc.label}
+              </span>
+              <span className="ml-auto text-muted-foreground tabular-nums wrap-anywhere">
+                {arc.value}{unit ? ' ' + unit : ''} · {arc.pct}
+              </span>
+            </Button>
+          ))}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -320,6 +380,7 @@ function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thre
         aria-valuenow={active + 1} aria-valuetext={[labels[active], ...readings.map(r => r.name + ' ' + r.text)].join('，')}
         onPointerLeave={() => setHover(null)}
         onKeyDown={event => {
+          if (isShortcut(event)) return
           let next: number | null
           switch (event.key) {
             case 'ArrowLeft': case 'ArrowDown': next = Math.max(0, active - 1); break
