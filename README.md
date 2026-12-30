@@ -34,6 +34,12 @@ bun run demo
 
 [书架源码](examples/reading-plan/bookshelf.tsx)用一张 GenUI 卡片组合表格和表单。所有书目均为模拟数据，交互只在页面内运行。
 
+### 生成预览
+
+打开 `examples/reading-plan/dist/studio.html`，选择数据看板、方案对比、交互表单或步骤指南。切换「正文流」和「工具调用」，展开提示词即可查看发送给模型的完整文本。长度按 JavaScript 字符串长度计算，实际 token 数随模型变化。
+
+[示例源码](examples/reading-plan/studio.tsx)直接使用内置示例，不发送网络请求。在数据看板里切换「查看原始效果」和「应用修复」，可观察网格、图表类型与数据列的变化。交互表单可用来验证更换主题是否保留勾选项。
+
 ## 在 React 中使用
 
 ```bash

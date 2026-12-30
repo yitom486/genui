@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.1.7（2026-12-30）
+
+- `buildGenUiPrompt` 与 `library.promptFor` 按数据看板、方案对比、交互表单和步骤指南选择组件说明。`genUiExample` 可以直接提供正文 JSONL 或工具参数示例。
+- `repairGenUiSpec` 可审阅自动网格布局、图表别名和列名大小写的修改。React 的 `autoRepair` 默认关闭，仅在流结束且补丁生效后执行。
+- `GenUiTheme` 提供松绿、靛蓝、琥珀三种配色及明暗模式，放大视图保留配色。主指标可指定 `featured: true` 以突出数值和趋势。
+- 新增离线生成预览 `studio.html`。独立安装测试覆盖 Tailwind v4 主题入口和四种任务的服务端渲染。
+
 ## 0.1.6（2026-12-30）
 
 - `Grid.spans` 支持不等宽布局，窄容器自动堆叠。`Metric.sparkline` 可展示近期趋势，折线图、柱状图和面积图可用 `compactHeight` 设置窄屏高度。

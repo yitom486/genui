@@ -190,3 +190,19 @@ it('allows duplicate generated tab ids to be corrected without losing access to 
   act(() => node.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click())
   expect(node.querySelector('[role=tabpanel]')?.textContent).toBe('二')
 })
+
+it('opts into a full-width trend for a featured total and retains the default compact metric', () => {
+  const render = (featured?: boolean) => {
+    const source = JSON.stringify({ type: 'Metric', props: {
+      label: '累计阅读', value: '87 页', hint: '周一至周四', featured, sparkline: [15, 39, 57, 87],
+    } })
+    act(() => root.render(<GenUI bare source={source} />))
+  }
+  render(true)
+  const trend = () => node.querySelector('svg[role=img]')
+  expect(trend()?.classList.contains('max-w-36')).toBe(false)
+  expect(trend()?.getAttribute('aria-label')).toContain('87')
+  expect(node.textContent).toContain('周一至周四')
+  render()
+  expect(trend()?.classList.contains('max-w-36')).toBe(true)
+})

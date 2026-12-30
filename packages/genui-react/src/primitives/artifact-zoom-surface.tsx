@@ -1,6 +1,8 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Maximize2 } from 'lucide-react'
+import { useGenUiThemeAttributes } from '../theme.js'
+import { cn } from './cn.js'
 import { Button } from './button.js'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from './dialog.js'
 
@@ -10,6 +12,7 @@ type MovableElement = HTMLElement & { moveBefore?: (node: Node, before: Node | n
 
 /** 单实例预览：portal 容器稳定，Chromium 原子移动保留 iframe/组件内部状态。 */
 export function ArtifactZoomSurface({ title, children }: { title: string; children: ReactNode }) {
+  const theme = useGenUiThemeAttributes()
   const [container] = useState(() => document.createElement('div'))
   const [open, setOpen] = useState(false)
   const [height, setHeight] = useState(0)
@@ -40,10 +43,11 @@ export function ArtifactZoomSurface({ title, children }: { title: string; childr
         </div>
         <div ref={(node) => { inline.current = node; if (node && !open) move(node, false) }} style={open ? { minHeight: height } : undefined} />
         {createPortal(children, container)}
-        <DialogContent className="flex h-[85dvh] w-[94vw] max-w-[94vw] flex-col overflow-hidden p-4 sm:max-w-6xl motion-reduce:animate-none">
+        <DialogContent {...theme} className={cn(theme?.className, theme && 'text-foreground border-border',
+          'flex h-[85dvh] w-[94vw] max-w-[94vw] flex-col overflow-hidden p-4 sm:max-w-6xl motion-reduce:animate-none')}>
           <DialogHeader className="shrink-0 pr-8">
             <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>放大查看，可继续交互；关闭后返回聊天。</DialogDescription>
+            <DialogDescription>可在放大视图中继续操作，关闭后返回原位。</DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-auto" ref={(node) => { if (node && open) move(node, true) }} />
         </DialogContent>

@@ -2,7 +2,7 @@ import { useId } from 'react'
 import { lineRuns } from './chart-layout.js'
 
 /** Preserve gaps and original x positions, even when isolated readings have no line. */
-export function MetricTrend({ label, series: values }: { label: string; series: Array<number | null> }) {
+export function MetricTrend({ label, series: values, featured }: { label: string; series: Array<number | null>; featured?: boolean }) {
   const fill = useId()
   const numbers = values.filter(v => v !== null)
   if (numbers.length < 2) return null
@@ -20,7 +20,8 @@ export function MetricTrend({ label, series: values }: { label: string; series: 
     + '，最低 ' + min + '，最高 ' + max + (numbers.length < values.length ? '，部分数据缺失' : '')
   return (
     <svg viewBox="0 0 120 38" preserveAspectRatio="none" role="img" aria-label={description}
-      className="my-auto h-10 w-full min-w-0 max-w-36 justify-self-end text-primary">
+      className={featured ? 'h-20 w-full min-w-0 text-primary @xs:h-24'
+        : 'my-auto h-10 w-full min-w-0 max-w-36 justify-self-end text-primary'}>
       <defs>
         <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="currentColor" stopOpacity="0.23" />

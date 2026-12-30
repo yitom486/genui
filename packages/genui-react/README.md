@@ -143,6 +143,34 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 - 改变关键词、排序或每页条数时回到第一页。数据减少使当前页超出范围时，自动显示新的最后一页。切换标签后，卡片按表格元素 ID 恢复排序和页码。这两个值只在当前卡片内保存，不会写进表单或共享状态。重置卡片会清空它们。
 - 用 Tab 进入单选组或标签栏，左右方向键切换，Home 和 End 跳至首尾。单选组也支持上下键，多选项仍可以逐个聚焦。带 `id` 的标签栏初始值取第一项的标识，显式提供的状态优先。
 
+## 主题与可选修复（0.1.7）
+
+已有 shadcn 语义色的项目继续引入 `styles.css`。全新 Tailwind v4 项目可以改用下面的入口，`theme.css` 已包含组件扫描规则。此处将深色变体关联到 `.dark`，已有应用可沿用自己的变体配置。
+
+```css
+@import "tailwindcss";
+@import "@yitom/genui-react/theme.css";
+@custom-variant dark (&:where(.dark, .dark *));
+```
+
+```tsx
+import { GenUI, GenUiTheme } from '@yitom/genui-react'
+
+export function Preview({ source, streaming }: { source: string; streaming: boolean }) {
+  return (
+    <GenUiTheme palette="indigo" mode="dark" className="rounded-xl p-4">
+      <GenUI cardId="preview" source={source} streaming={streaming} autoRepair />
+    </GenUiTheme>
+  )
+}
+```
+
+配色有 `forest`、`indigo`、`amber`，模式有 `light` 和 `dark`，默认松绿浅色。主题变量只应用于包裹区域和对应放大弹层。切换配色时保留同一张卡片上的输入。省略 `GenUiTheme` 即沿用宿主颜色。
+
+`GenUI` 和 `GenUiSource` 的 `autoRepair` 默认关闭。启用后，完整文档先合并对应补丁，再做有限的布局和图表修正。`onParseResult` 始终提供原始解析结果。需要审阅时，在 Core 层对合并后的文档调用 `repairGenUiSpec`，再向 `GenUiCard` 传递处理后的 `result`。
+
+`Metric` 的 `featured: true` 可突出主指标，将 `sparkline` 放到数值下方并使用完整宽度。默认保留紧凑样式。
+
 ## 组合布局与趋势线（0.1.6）
 
 ```jsonl

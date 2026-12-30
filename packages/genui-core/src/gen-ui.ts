@@ -8,6 +8,8 @@
  * 3. 与领域业务零绑定；内置 catalog 元数据同时驱动纯声明式工具描述与内联流式提示。
  */
 
+import { genUiExample, promptProfile, type GenUiPromptOptions } from './prompt-profiles.js'
+export { genUiExample, type GenUiPromptOptions } from './prompt-profiles.js'
 import { expandPanels, withoutChildren } from './panel-content.js'
 
 export const GEN_UI_MAX_BYTES = 64 * 1024
@@ -788,7 +790,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Badge', category: 'display', signature: 'Badge({ label, tone?: "neutral"|"primary"|"success"|"warning"|"danger" })' },
   { type: 'Callout', category: 'display', signature: 'Callout({ title?, content, tone?: "info"|"success"|"warning"|"danger" })' },
   { type: 'Progress', category: 'display', signature: 'Progress({ label?, value, valueFrom?, max?: 100 })' },
-  { type: 'Metric', category: 'display', signature: 'Metric({ label, value, valueFrom?, sparkline?: number[], delta?, trend?: "up"|"down"|"neutral", hint? })' },
+  { type: 'Metric', category: 'display', signature: 'Metric({ label, value, valueFrom?, sparkline?: number[], featured?: boolean, delta?, trend?: "up"|"down"|"neutral", hint? })' },
   { type: 'KeyValue', category: 'display', signature: 'KeyValue({ items: [{ key, label?, value, hint?, tone? }], columns?: 1|2|3 })' },
   { type: 'FlipCard', category: 'display', signature: 'FlipCard({ cards?: [{ id?, front, back, tag?, hint? }], front?, back?, tag?, hint?, columns?: 1|2|3 })' },
   { type: 'Math', category: 'display', signature: 'Math({ content, display?: boolean, label?, caption? })', summary: 'KaTeX 公式，支持 {{expr}} 动态参数联动' },
@@ -848,6 +850,25 @@ function formatCatalogSection(entries: readonly GenUiCatalogComponentMeta[]): st
     lines.push(`- ${group.label}：${desc}`)
   }
   return lines
+}
+
+export function buildGenUiPrompt(
+  options: GenUiPromptOptions,
+  extraComponents?: readonly GenUiCatalogComponentMeta[],
+): string {
+  const profile = promptProfile(options)
+  const types = new Set<string>(['Stack', 'Text', ...profile.types])
+  for (const extra of extraComponents ?? []) types.add(extra.type.trim())
+  const entries = mergeCatalogMeta(extraComponents).filter(entry => types.has(entry.type))
+  const tool = options.channel === 'tool'
+  return [
+    tool ? '调用 present_gen_ui，传入 { title, root, elements, state?, computed? }。root 为元素 ID，elements 以 ID 为键。'
+      : '在正文的 ```gen-ui 围栏内输出 JSONL。第一行给 meta 标题，后续每行一个元素，父项在前，children 按顺序引用元素 ID。',
+    '使用以下组件和纯 JSON 数据。不要生成脚本、编造数据或调用未授权的工具。示例数据仅演示格式。',
+    profile.guidance,
+    ...formatCatalogSection(entries),
+    tool ? genUiExample(options) : '```gen-ui\n' + genUiExample(options) + '\n```',
+  ].join('\n')
 }
 
 const GEN_UI_EXPRESSION_LINE =

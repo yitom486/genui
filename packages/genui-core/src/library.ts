@@ -2,7 +2,7 @@ import { evaluateGenUiComputed, resolveGenUiValue } from './expression.js'
 import { validateBuiltin } from './validate-builtin.js'
 import { collectInitialGenUiState } from './initial-state.js'
 import {
-  buildGenUiInlinePrompt, buildGenUiToolDescription, FORBIDDEN_GEN_UI_KEYS,
+  buildGenUiInlinePrompt, buildGenUiToolDescription, buildGenUiPrompt, type GenUiPromptOptions, FORBIDDEN_GEN_UI_KEYS,
   GEN_UI_BUILTIN_TYPES, GEN_UI_MAX_ID_CHARS, isPlainGenUiObject,
   type GenUiCatalogComponentMeta, type GenUiDiagnostic, type GenUiSpec,
 } from './gen-ui.js'
@@ -90,7 +90,9 @@ function checkProps(definition: GenUiComponentDefinition, props: Record<string, 
 }
 
 /** Add host components to both model descriptions. Built-ins retain their existing normalization. */
-export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): GenUiLibrary<D> {
+export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): GenUiLibrary<D> & {
+  promptFor(options: GenUiPromptOptions): string
+} {
   const definitions = structuredClone(input)
   const meta: GenUiCatalogComponentMeta[] = []
   for (const [type, definition] of Object.entries(definitions)) {
@@ -117,6 +119,7 @@ export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): 
   return {
     definitions,
     inlinePrompt: buildGenUiInlinePrompt(meta),
+    promptFor: (options: GenUiPromptOptions) => buildGenUiPrompt(options, meta),
     toolDescription: buildGenUiToolDescription(meta),
     accepts,
     resolveProps(name, props, resolvedState) {

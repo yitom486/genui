@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+sdk=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 for name in genui-core genui-react; do
@@ -8,12 +9,21 @@ done
 cd "$tmp"
 printf '{"type":"module","private":true}\n' > package.json
 npm install --ignore-scripts --no-audit --no-fund ./yitom-genui-*.tgz react@19.2.8 react-dom@19.2.8
+cat > input.css <<CSS
+@import "$sdk/node_modules/tailwindcss/index.css" source(none);
+@import "@yitom/genui-react/theme.css";
+CSS
+"$sdk/node_modules/.bin/tailwindcss" -i input.css -o output.css
+grep -Fq '.text-foreground' output.css
+grep -Fq 'color: var(--foreground)' output.css
+grep -Fq 'background-color: var(--card)' output.css
+
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createGenUiLibrary, createGenUiStreamParser, parseGenUiStream, GEN_UI_BUILTIN_TYPES } from '@yitom/genui-core'
-import { createGenUiCatalog, GenUI, DEFAULT_GEN_UI_CATALOG } from '@yitom/genui-react'
+import { buildGenUiPrompt, genUiExample, repairGenUiSpec, createGenUiLibrary, createGenUiStreamParser, parseGenUiStream, GEN_UI_BUILTIN_TYPES } from '@yitom/genui-core'
+import { createGenUiCatalog, GenUI, GenUiTheme, DEFAULT_GEN_UI_CATALOG } from '@yitom/genui-react'
 const source = '{"state":{"episodes":3},"computed":{"minutes":"episodes*24"}}\n{"type":"Text","props":{"content":"{{minutes}} minutes"}}'
 assert.ok(parseGenUiStream(source, { closed: true }).spec)
 assert.match(renderToStaticMarkup(createElement(GenUI, { source })), /72 minutes/)
@@ -72,6 +82,24 @@ const rendered = renderToStaticMarkup(createElement(GenUI, { source: dashboard, 
 assert.match(rendered, /data-gen-ui-span="2"/)
 assert.match(rendered, /Monthly series/)
 assert.match(rendered, /<polyline /)
+
+assert.match(import.meta.resolve('@yitom/genui-react/theme.css'), /theme\.css$/)
+for (const intent of ['form', 'guide', 'comparison', 'dashboard']) {
+  const source = genUiExample({ intent })
+  assert.ok(buildGenUiPrompt({ intent }).includes(source))
+  const spec = parseGenUiStream(source, { closed: true }).spec
+  assert.ok(spec)
+  assert.equal(repairGenUiSpec(spec).spec, spec)
+  const html = renderToStaticMarkup(createElement(GenUiTheme, { palette: 'indigo', mode: 'dark' },
+    createElement(GenUI, { source, bare: true, autoRepair: true })))
+  assert.match(html, /data-gen-ui-theme="indigo"/)
+  assert.ok(html.includes(({ form: '75 页', guide: '摘录', comparison: '100 页', dashboard: '87 页' })[intent]))
+}
+const corrected = renderToStaticMarkup(createElement(GenUI, {
+  bare: true, autoRepair: true,
+  source: JSON.stringify({ type: 'Chart', props: { chartType: 'doughnut', data: [{ name: 'A', n: 4 }] } }),
+}))
+assert.match(corrected, /data-chart-type="donut"/)
 
 for (const name of ['chat','chat-core','chat-ui','contracts','chat-session']) {
   assert.throws(() => import.meta.resolve('@yitom/' + name), {code: 'ERR_MODULE_NOT_FOUND'})

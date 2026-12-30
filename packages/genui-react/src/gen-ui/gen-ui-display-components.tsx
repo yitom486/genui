@@ -308,12 +308,14 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
         : 'text-muted-foreground'
   const raw = resolveGenUiValue(props.sparkline, scope)
   const series = Array.isArray(raw) ? raw.slice(-64).map(v => typeof v === 'number' && Number.isFinite(v) ? v : null) : []
+  const featured = props.featured === true
   const hasTrend = series.filter(v => v !== null).length >= 2
   const text = (
     <>
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <div className={cn('mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums', !hasTrend && 'justify-between')}>
-        <span className="min-w-0 text-lg leading-tight @lg:text-xl font-semibold tracking-tight text-foreground">{value}</span>
+        <span className={cn('min-w-0 leading-tight font-semibold tracking-tight text-foreground',
+          featured ? 'text-3xl @xs:text-4xl' : 'text-lg @lg:text-xl')}>{value}</span>
         {delta ? (
           <span className={cn('inline-flex min-w-0 items-center gap-0.5 text-[11px] font-medium', trendCls)}>
             {trend === 'up' ? <ArrowUpRight className="size-3" /> : trend === 'down' ? <ArrowDownRight className="size-3" /> : <Minus className="size-3" />}
@@ -324,6 +326,15 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
       {hint ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
     </>
   )
+  if (featured) {
+    return (
+      <div className="@container flex min-w-0 flex-col justify-between gap-5 rounded-xl border border-border/70 bg-card p-5 wrap-anywhere"
+        data-testid="gen-ui-metric">
+        <div>{text}</div>
+        {hasTrend && <MetricTrend label={label} series={series} featured />}
+      </div>
+    )
+  }
   return (
     <div className="min-w-0 rounded-xl border border-border/70 bg-card p-3 wrap-anywhere @lg:p-4" data-testid="gen-ui-metric">
       {hasTrend ? (

@@ -18,6 +18,35 @@ const card = toInlinePresentGenUi('watch-time', parsed)
 - `parseGenUiPatchEnvelope` 解析更新。调用者按 `targetId` 定位卡片，`applyPresentGenUiPatch` 返回带 `ok` 标记的结果。
 - `createGenUiScopeStore` 创建隔离的内存状态。每个文档或会话使用独立实例。业务授权、工具执行与存储由宿主管理。
 
+## 按任务生成与审阅（0.1.7）
+
+宿主已知任务时可选择 `dashboard`、`comparison`、`form` 或 `guide`。`channel` 默认是 `inline`，用于带 `gen-ui` 围栏的 JSONL。`tool` 适用于 `present_gen_ui` 的扁平参数。前者去掉围栏后交给 `parseGenUiStream`，后者将 JSON 对象交给 `buildGenUiPresentResult`。
+
+```ts
+import {
+  buildGenUiPrompt, createGenUiLibrary, genUiExample, parseGenUiStream, repairGenUiSpec,
+} from '@yitom/genui-core'
+
+const library = createGenUiLibrary({})
+const prompt = buildGenUiPrompt({ intent: 'dashboard' })
+const description = library.promptFor({ intent: 'form', channel: 'tool' })
+const source = genUiExample({ intent: 'dashboard' }) // 本地样例，已去掉围栏
+const { spec } = parseGenUiStream(source, { closed: true })
+if (spec) {
+  const { spec: display, repairs } = repairGenUiSpec(spec)
+  const issues = library.validate(display)
+  console.log(repairs.map(item => item.path), issues.map(item => item.path))
+}
+```
+
+注册扩展组件时，`library.promptFor` 会保留自定义签名。跨多类任务可继续使用 `library.inlinePrompt` 和 `library.toolDescription`。提示词只指导模型选型，工具权限由宿主决定。
+
+仅对解析或归一化成功的完整文档调用 `repairGenUiSpec`。原对象保留，`repairs` 每项给出 `path`、`before`、`after` 和 `reason`。没有改动时复用原文档，再处理一遍不会追加修改。
+
+- `Grid.columns` 显式写 `"auto"` 时才推算列数。图表和指标并排时，默认让图表占两列。已填写的 `spans` 保留，缺少子项时推迟处理。
+- `Chart.chartType` 的 `column` 和 `doughnut` 分别转为 `bar` 和 `donut`。仅在静态数据中大小写匹配唯一时修正 `xKey`、`yKey`、`sizeKey` 和 `series[].key`。
+- 表达式、状态、表单动作、未知组件及有歧义的列名原样保留。用 `library.validate` 查看剩余问题。只向日志写入必要信息，列名可能包含业务数据。
+
 ## 增量读取 JSONL（0.1.2）
 
 ```ts
