@@ -24,6 +24,10 @@ bun run demo
 
 [协议和组件声明](examples/reading-plan/library.ts)可供服务端生成模型提示词。[React 示例](examples/reading-plan/reading-plan.tsx)把同一份声明绑定到自定义组件，[演示页面](examples/reading-plan/preview.tsx)用 `onStateChange` 和 `onParseResult` 分别更新日历与解析信息。
 
+### 年度阅读报告
+
+打开同一目录的 `report.html` 即可查看第二个离线示例。切换面积图、折线图或柱状图，点选月份即可对照两年的记录。「重播生成过程」会按顺序送入指标、图表选择器、图表和操作提示。数据来自[示例源码](examples/reading-plan/report.tsx)中的两组模拟记录。
+
 ## 在 React 中使用
 
 ```bash

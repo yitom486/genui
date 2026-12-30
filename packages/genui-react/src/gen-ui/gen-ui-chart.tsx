@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { axisLabels, chartScale, lineRuns, measurement, tickLabel } from './chart-layout.js'
 import { cn } from '../primitives/cn.js'
 import { GenUiExtraChart } from './gen-ui-chart-extra.js'
 
@@ -44,17 +45,12 @@ function formatNum(value: number): string {
 }
 
 function asNumber(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string') {
-    const n = Number(value.replace(/[,%\s]/g, ''))
-    if (Number.isFinite(n)) return n
-  }
-  return 0
+  return measurement(value) ?? 0
 }
 
 function inferKeys(data: Array<Record<string, unknown>>, xKey?: string, series?: GenUiChartSeries[]) {
   const first = data[0] ?? {}
-  const keys = Object.keys(first)
+  const keys = Array.from(new Set(data.flatMap(row => Object.keys(row))))
   const resolvedX =
     xKey && keys.includes(xKey)
       ? xKey
@@ -63,7 +59,7 @@ function inferKeys(data: Array<Record<string, unknown>>, xKey?: string, series?:
     series && series.length > 0
       ? series
       : keys
-          .filter((k) => k !== resolvedX && (typeof first[k] === 'number' || !Number.isNaN(Number(first[k]))))
+          .filter((k) => k !== resolvedX && data.some(row => measurement(row[k]) !== null))
           .slice(0, 5)
           .map((k) => ({ key: k, label: k }))
   return { xKey: resolvedX, series: resolvedSeries }
@@ -128,8 +124,19 @@ export function GenUiChart({
 }: GenUiChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const kind = (chartType || 'bar').toLowerCase().replace(/[\s_-]/g, '')
-  const safeData = useMemo(() => (Array.isArray(data) ? data.slice(0, 40) : []), [data])
-  const { xKey, series } = useMemo(() => inferKeys(safeData, xKeyProp, seriesProp), [safeData, xKeyProp, seriesProp])
+  const safeData = useMemo(() => Array.isArray(data)
+    ? data.slice(0, 40).filter(row => row && typeof row === 'object')
+    : [], [data])
+  const { xKey, series } = useMemo(() => {
+    const declared = Array.isArray(seriesProp)
+      ? seriesProp.filter(s => s && typeof s.key === 'string').map(s => ({
+          key: s.key,
+          label: typeof s.label === 'string' ? s.label : undefined,
+          color: typeof s.color === 'string' ? s.color : undefined,
+        }))
+      : undefined
+    return inferKeys(safeData, xKeyProp, declared)
+  }, [safeData, xKeyProp, seriesProp])
 
   const height = Math.min(360, Math.max(150, typeof heightProp === 'number' && Number.isFinite(heightProp) ? heightProp : 210))
 
@@ -178,13 +185,14 @@ export function GenUiChart({
       value: Math.max(0, asNumber(row[primaryKey])),
       color: (typeof row.color === 'string' && row.color) || DEFAULT_PALETTE[idx % DEFAULT_PALETTE.length]!,
     }))
-    const total = slices.reduce((sum, s) => sum + s.value, 0) || 1
+    const total = slices.reduce((sum, s) => sum + s.value, 0)
     let cursor = 0
     const arcs = slices.map((slice, idx) => {
       const start = cursor
-      const sweep = (slice.value / total) * 360
+      const share = total > 0 ? slice.value / total : 0
+      const sweep = share * 360
       cursor += sweep
-      return { ...slice, idx, start, end: cursor, pct: ((slice.value / total) * 100).toFixed(1) }
+      return { ...slice, idx, start, end: cursor, pct: (share * 100).toFixed(1) }
     })
     const active = hoverIdx != null ? arcs[hoverIdx] : null
 
@@ -192,13 +200,13 @@ export function GenUiChart({
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type={kind}>
         {title ? <p className="mb-2 text-xs font-semibold text-foreground">{title}</p> : null}
         <div className="flex flex-wrap items-center gap-4">
-          <svg viewBox="0 0 180 180" className="h-40 w-40 shrink-0 select-none" role="img" aria-label={title ?? '饼图'}>
-            {arcs.map((arc) => (
+          <svg viewBox="0 0 180 180" className="mx-auto w-40 max-w-full shrink-0 select-none" role="img" aria-label={title ?? '饼图'}>
+            {arcs.filter(arc => arc.value > 0).map((arc) => (
               <path
                 key={`${arc.label}-${arc.idx}`}
                 d={describeArc(90, 90, hoverIdx === arc.idx ? 78 : 74, kind === 'donut' ? 42 : 0, arc.start, arc.end)}
                 fill={arc.color}
-                className="cursor-pointer transition-all duration-150"
+                className="cursor-pointer motion-safe:transition-opacity motion-safe:duration-150"
                 opacity={hoverIdx == null || hoverIdx === arc.idx ? 0.92 : 0.45}
                 onMouseEnter={() => setHoverIdx(arc.idx)}
                 onMouseLeave={() => setHoverIdx(null)}
@@ -215,7 +223,7 @@ export function GenUiChart({
               </g>
             ) : null}
           </svg>
-          <ul className="min-w-[140px] flex-1 space-y-1.5 text-[11px]">
+          <ul className="min-w-0 flex-[1_1_140px] space-y-1.5 text-[11px]">
             {arcs.map((arc) => (
               <li
                 key={`${arc.label}-${arc.idx}`}
@@ -241,221 +249,166 @@ export function GenUiChart({
     )
   }
 
-  // ── Bar / Line / Area ──
-  const vbWidth = 360
-  const vbHeight = height
-  const padLeft = 38
-  const padRight = 14
-  const padTop = 16
-  const padBottom = 28
-  const plotW = vbWidth - padLeft - padRight
-  const plotH = vbHeight - padTop - padBottom
+  return (
+    <CartesianChart kind={kind} title={title} data={safeData} xKey={xKey} series={series} height={height}
+      unit={unit} threshold={Number.isFinite(threshold) ? threshold : undefined}
+      thresholdLabel={thresholdLabel} className={className} />
+  )
+}
 
-  const hasThreshold = typeof threshold === 'number' && Number.isFinite(threshold)
-  let maxVal = 0
-  let minVal = 0
-  for (const row of safeData) {
-    for (const s of series) {
-      const v = asNumber(row[s.key])
-      if (v > maxVal) maxVal = v
-      if (v < minVal) minVal = v
-    }
-  }
-  if (hasThreshold) {
-    if (threshold > maxVal) maxVal = threshold
-    if (threshold < minVal) minVal = threshold
-  }
-  if (maxVal === minVal) maxVal = minVal + 1
-  const span = maxVal - minVal
-  const yOf = (v: number) => padTop + plotH - ((v - minVal) / span) * plotH
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => minVal + span * t)
-  const stepX = plotW / Math.max(1, safeData.length)
-  const xCenter = (idx: number) =>
-    kind === 'bar'
-      ? padLeft + idx * stepX + stepX / 2
-      : safeData.length === 1
-        ? padLeft + plotW / 2
-        : padLeft + (idx / (safeData.length - 1)) * plotW
+type CartesianProps = GenUiChartProps & { kind: string, series: GenUiChartSeries[], xKey: string, height: number }
 
-  const activeRow = hoverIdx != null ? safeData[hoverIdx] : null
+function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thresholdLabel, height, className }: CartesianProps) {
+  const id = useId()
+  const container = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(360)
+  const [selected, setSelected] = useState<number | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
+  useEffect(() => {
+    if (!container.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      const w = Math.round(entry?.contentRect.width ?? 0)
+      if (w > 0) setWidth(Math.max(160, w))
+    })
+    observer.observe(container.current)
+    return () => observer.disconnect()
+  }, [])
+
+  const last = data.length - 1
+  const active = Math.min(hover ?? selected ?? last, last)
+  const bars = kind === 'bar'
+  const labels = data.map((row, i) => String(row[xKey] ?? '#' + (i + 1)))
+  const columns = series.map((s, i) => ({
+    name: s.label || s.key,
+    color: s.color || DEFAULT_PALETTE[i % DEFAULT_PALETTE.length]!,
+    values: data.map(row => measurement(row[s.key])),
+  }))
+  const readings = columns.map(({ name, color, values }) => {
+    const value = values[active]
+    return { name, color, text: value == null ? '暂无数据' : String(value) + (unit ? ' ' + unit : '') }
+  })
+  const scale = chartScale([...columns.flatMap(s => s.values), threshold ?? null])
+  const top = 12
+  const bottom = height - 27
+  const left = Math.max(26, ...scale.ticks.map(n => tickLabel(n).length * 7 + 10))
+  const right = width - 8
+  const step = (right - left) / (bars || !last ? data.length : last)
+  const x = (i: number) => left + step * (bars || !last ? i + 0.5 : i)
+  const y = (v: number) => bottom - scale.fraction(v) * (bottom - top)
+  const zero = y(0)
+  const groupWidth = Math.min(step * 0.8, 42 * columns.length)
+  const slot = groupWidth / columns.length
+  const barWidth = slot - Math.min(2, slot * 0.12)
+  const goalColor = 'var(--destructive, #dc5353)'
+  const goal = thresholdLabel ?? '阈值 ' + threshold + (unit ? ' ' + unit : '')
 
   return (
-    <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type={kind}>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        {title ? <p className="text-xs font-semibold text-foreground">{title}</p> : <span />}
-        <div className="flex flex-wrap items-center gap-2.5 text-[10px] text-muted-foreground">
-          {series.map((s, si) => (
-            <span key={s.key} className="inline-flex items-center gap-1">
-              <span
-                className="size-2 rounded-full"
-                style={{ backgroundColor: s.color || DEFAULT_PALETTE[si % DEFAULT_PALETTE.length] }}
-              />
-              <span>{s.label || s.key}</span>
-            </span>
-          ))}
-        </div>
+    <div ref={container} className={cn('min-w-0 rounded-xl border border-border/70 bg-card p-3 @lg:p-4', className)}
+      data-testid="gen-ui-chart" data-chart-type={kind}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 wrap-anywhere">
+        {title && <p className="text-sm font-semibold text-foreground">{title}</p>}
+        {threshold !== undefined && (
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="w-4 shrink-0 border-t-2 border-dashed" style={{ borderColor: goalColor }} />
+            {goal}
+          </span>
+        )}
       </div>
-
-      <div className="relative min-w-0">
-        <svg viewBox={`0 0 ${vbWidth} ${vbHeight}`} className="w-full overflow-visible select-none" role="img" aria-label={title ?? '图表'}>
-          {/* 水平参考网格 */}
-          {ticks.map((t, i) => {
-            const y = yOf(t)
-            return (
-              <g key={i}>
-                <line x1={padLeft} y1={y} x2={vbWidth - padRight} y2={y} stroke="currentColor" strokeOpacity={0.1} strokeDasharray={i === 0 ? undefined : '2 3'} />
-                <text x={padLeft - 5} y={y + 3.5} textAnchor="end" className="fill-muted-foreground text-[10.5px] font-mono">
-                  {formatNum(t)}
-                </text>
-              </g>
-            )
-          })}
-
-          {/* Bar 模式 */}
-          {kind === 'bar' ? (
-            safeData.map((row, di) => {
-              const groupW = Math.max(8, stepX * 0.72)
-              const barW = Math.max(3, groupW / series.length - 2)
-              const baseZeroY = yOf(Math.max(0, minVal))
-              return (
-                <g
-                  key={di}
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoverIdx(di)}
-                  onMouseLeave={() => setHoverIdx(null)}
-                >
-                  <rect
-                    x={padLeft + di * stepX}
-                    y={padTop}
-                    width={stepX}
-                    height={plotH}
-                    fill="currentColor"
-                    fillOpacity={hoverIdx === di ? 0.05 : 0}
-                  />
-                  {series.map((s, si) => {
-                    const val = asNumber(row[s.key])
-                    const y = yOf(val)
-                    const h = Math.max(1, Math.abs(baseZeroY - y))
-                    const x = padLeft + di * stepX + (stepX - groupW) / 2 + si * (barW + 2)
-                    const exceeded = hasThreshold && val > threshold
-                    return (
-                      <rect
-                        key={s.key}
-                        x={x}
-                        y={Math.min(y, baseZeroY)}
-                        width={barW}
-                        height={h}
-                        rx={2.5}
-                        fill={s.color || DEFAULT_PALETTE[si % DEFAULT_PALETTE.length]}
-                        fillOpacity={hoverIdx == null || hoverIdx === di ? 0.9 : 0.45}
-                        stroke={exceeded ? 'var(--destructive, #ef4444)' : undefined}
-                        strokeWidth={exceeded ? 1.25 : undefined}
-                        className="transition-all duration-150"
-                      />
-                    )
-                  })}
-                </g>
-              )
-            })
-          ) : (
-            /* Line / Area 模式 */
-            <>
-              {series.map((s, si) => {
-                const color = s.color || DEFAULT_PALETTE[si % DEFAULT_PALETTE.length]!
-                const pts = safeData.map((row, di) => `${xCenter(di)},${yOf(asNumber(row[s.key]))}`)
-                const linePath = `M ${pts.join(' L ')}`
-                const areaPath = `${linePath} L ${xCenter(safeData.length - 1)},${padTop + plotH} L ${xCenter(0)},${padTop + plotH} Z`
+      <svg viewBox={'0 0 ' + width + ' ' + height} height={height}
+        className="my-2 block w-full cursor-crosshair touch-pan-y rounded-md text-foreground select-none focus-visible:outline-2 focus-visible:outline-ring"
+        tabIndex={0} role="slider" aria-label={title || '图表读数'} aria-valuemin={1} aria-valuemax={data.length}
+        aria-valuenow={active + 1} aria-valuetext={[labels[active], ...readings.map(r => r.name + ' ' + r.text)].join('，')}
+        onPointerLeave={() => setHover(null)}
+        onKeyDown={event => {
+          let next: number | null
+          switch (event.key) {
+            case 'ArrowLeft': case 'ArrowDown': next = Math.max(0, active - 1); break
+            case 'ArrowRight': case 'ArrowUp': next = Math.min(last, active + 1); break
+            case 'Home': next = 0; break
+            case 'End': next = last; break
+            case 'Escape': next = null; break
+            default: return
+          }
+          event.preventDefault()
+          setHover(null)
+          setSelected(next)
+        }}>
+        {scale.ticks.map((t, i) => (
+          <g key={i}>
+            <line x1={left} y1={y(t)} x2={right} y2={y(t)} stroke="currentColor" data-zero={t === 0 || undefined}
+              strokeOpacity={t === 0 ? 0.24 : 0.13} strokeDasharray={t === 0 ? undefined : '3 4'} />
+            <text x={left - 7} y={y(t) + 4} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+              {tickLabel(t)}
+            </text>
+          </g>
+        ))}
+        {!bars && <line x1={x(active)} x2={x(active)} y1={top} y2={bottom} stroke="currentColor" strokeOpacity={0.25} strokeDasharray="3 3" />}
+        {columns.map(({ color, values }, si) => {
+          if (bars) return values.map((v, i) => v === null ? null : (
+            <rect key={i} x={x(i) - groupWidth / 2 + slot * si + (slot - barWidth) / 2}
+              y={Math.min(y(v), zero)} width={barWidth} height={Math.abs(y(v) - zero)}
+              rx={Math.min(3, barWidth / 3)} fill={color} fillOpacity={active === i ? 1 : 0.73}
+              className="motion-safe:transition-[fill-opacity] motion-safe:duration-150" />
+          ))
+          const gradient = id + '-area-' + si
+          return (
+            <g key={si}>
+              {kind === 'area' && (
+                <defs>
+                  <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+                    <stop stopColor={color} stopOpacity={0.24} />
+                    <stop offset="1" stopColor={color} stopOpacity={0.025} />
+                  </linearGradient>
+                </defs>
+              )}
+              {lineRuns(values).map(run => {
+                const start = run[0]!.index
+                const end = run[run.length - 1]!.index
+                const path = 'M ' + run.map(pt => x(pt.index) + ',' + y(pt.value)).join(' L ')
                 return (
-                  <g key={s.key}>
-                    {kind === 'area' ? <path d={areaPath} fill={color} fillOpacity={0.14} /> : null}
-                    <path d={linePath} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-                    {safeData.map((row, di) => (
-                      <circle
-                        key={di}
-                        cx={xCenter(di)}
-                        cy={yOf(asNumber(row[s.key]))}
-                        r={hoverIdx === di ? 4 : 2.5}
-                        fill={color}
-                        className="cursor-pointer transition-all"
-                        onMouseEnter={() => setHoverIdx(di)}
-                        onMouseLeave={() => setHoverIdx(null)}
-                      />
+                  <g key={start}>
+                    {kind === 'area' && start !== end && (
+                      <path d={path + ' L ' + x(end) + ',' + zero + ' L ' + x(start) + ',' + zero + ' Z'} fill={'url(#' + gradient + ')'} />
+                    )}
+                    <path d={path} fill="none" stroke={color} strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
+                    {run.map(({ index, value }) => (data.length <= 16 || index === active || start === end) && (
+                      <circle key={index} cx={x(index)} cy={y(value)} r={index === active ? 4.5 : 2.5} fill={color}
+                        className="stroke-card" strokeWidth={index === active ? 2 : 1} />
                     ))}
                   </g>
                 )
               })}
-              {/* 悬停列热区 */}
-              {safeData.map((_, di) => (
-                <rect
-                  key={`hit-${di}`}
-                  x={Math.max(padLeft, xCenter(di) - stepX / 2)}
-                  y={padTop}
-                  width={Math.max(12, stepX)}
-                  height={plotH}
-                  fill="transparent"
-                  onMouseEnter={() => setHoverIdx(di)}
-                  onMouseLeave={() => setHoverIdx(null)}
-                />
-              ))}
-            </>
-          )}
-
-          {/* 实时阈值参考线 */}
-          {hasThreshold ? (
-            <g data-testid="gen-ui-chart-threshold">
-              <line
-                x1={padLeft}
-                y1={yOf(threshold)}
-                x2={vbWidth - padRight}
-                y2={yOf(threshold)}
-                stroke="var(--destructive, #ef4444)"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-                strokeOpacity={0.85}
-              />
-              <text
-                x={vbWidth - padRight - 2}
-                y={Math.max(padTop + 9, yOf(threshold) - 4)}
-                textAnchor="end"
-                className="fill-destructive text-[10px] font-mono font-semibold"
-              >
-                {thresholdLabel ?? `阈值 ${formatNum(threshold)}`}
-              </text>
             </g>
-          ) : null}
-
-          {/* X 轴标签（多点自动抽稀防重叠） */}
-          {safeData.map((row, di) => {
-            const stride = Math.max(1, Math.ceil(safeData.length / 7))
-            if (di % stride !== 0 && di !== safeData.length - 1) return null
-            const label = String(row[xKey] ?? '')
-            return (
-              <text
-                key={`x-${di}`}
-                x={xCenter(di)}
-                y={vbHeight - 8}
-                textAnchor="middle"
-                className="fill-muted-foreground text-[11px]"
-              >
-                {label.length > 8 ? `${label.slice(0, 7)}…` : label}
-              </text>
-            )
-          })}
-        </svg>
-
-        {/* 悬停数值条 */}
-        {activeRow ? (
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md bg-muted/50 px-2 py-1 text-[10px]">
-            <span className="font-semibold text-foreground">{String(activeRow[xKey] ?? '')}</span>
-            {series.map((s, si) => (
-              <span key={s.key} className="inline-flex items-center gap-1 text-muted-foreground">
-                <span className="size-1.5 rounded-full" style={{ backgroundColor: s.color || DEFAULT_PALETTE[si % DEFAULT_PALETTE.length] }} />
-                <span>{s.label || s.key}:</span>
-                <span className="font-mono font-medium text-foreground">{formatNum(asNumber(activeRow[s.key]))}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
+          )
+        })}
+        {threshold !== undefined && (
+          <g data-testid="gen-ui-chart-threshold">
+            <title>{goal}</title>
+            <line x1={left} x2={right} y1={y(threshold)} y2={y(threshold)} stroke={goalColor}
+              strokeWidth={1.5} strokeDasharray="5 4" strokeOpacity={0.9} />
+          </g>
+        )}
+        {axisLabels(labels, x, left, right).map(label => (
+          <text key={label.index} x={label.x} y={height - 7} textAnchor="middle" className="fill-muted-foreground text-[11px]">
+            {label.text}
+          </text>
+        ))}
+        {data.map((_, i) => {
+          const start = i === 0 ? left - 5 : x(i) - step / 2
+          const end = i === last ? right + 5 : x(i) + step / 2
+          return <rect key={i} x={start} y={0} width={end - start} height={height} fill="transparent"
+            onPointerEnter={event => { if (event.pointerType === 'mouse') setHover(i) }}
+            onPointerDown={() => { setHover(null); setSelected(i) }} />
+        })}
+      </svg>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-xs wrap-anywhere tabular-nums">
+        <span className="mr-auto font-medium text-foreground">{labels[active]}</span>
+        {readings.map((r, i) => (
+          <span key={i} className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-muted-foreground">
+            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: r.color }} />
+            {r.name}<strong className="font-semibold text-foreground">{r.text}</strong>
+          </span>
+        ))}
       </div>
     </div>
   )

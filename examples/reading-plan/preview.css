@@ -1,6 +1,7 @@
 @import "tailwindcss" source(none);
 @import "../../packages/genui-react/styles.css";
-@source "./preview.tsx";
+@source "./*.tsx";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-ink: #123b38;
@@ -17,4 +18,27 @@
   --color-ring: var(--color-primary);
   --color-accent: var(--color-muted);
   --color-accent-foreground: var(--color-ink);
+}
+
+.report {
+  --chart-1: #00765d;
+  --chart-2: #6473c1;
+  --destructive: #c4682d;
+}
+
+.report.dark {
+  color-scheme: dark;
+  --color-foreground: #ebf4ef;
+  --color-background: #102421;
+  --color-card: #18312e;
+  --color-primary: #8de1c0;
+  --color-muted: #29433f;
+  --color-muted-foreground: #b3c9c4;
+  --color-border: #3a5751;
+  --color-accent: #284840;
+  --color-accent-foreground: #ebf4ef;
+  --color-ring: #8de1c0;
+  --chart-1: #8de1c0;
+  --chart-2: #a6afff;
+  --destructive: #ffc784;
 }

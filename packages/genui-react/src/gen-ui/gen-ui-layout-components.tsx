@@ -5,7 +5,10 @@ import { cn } from '../primitives/cn.js'
 import { gapClass, num, rStr, renderGenUiRichText, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
 
-export function StackComp({ props, children }: GenUiComponentProps) {
+// @starting-style only affects inserted children. Existing rows keep their position.
+const streamEntry = 'motion-safe:*:starting:opacity-0 motion-safe:*:transition-opacity motion-safe:*:duration-200'
+
+export function StackComp({ props, children, runtime }: GenUiComponentProps) {
   const horizontal = props.direction === 'horizontal' || props.direction === 'row'
   const wrap = props.wrap !== false
   const align =
@@ -17,23 +20,23 @@ export function StackComp({ props, children }: GenUiComponentProps) {
           ? 'items-stretch'
           : ''
   return (
-    <div className={cn('flex min-w-0', horizontal ? 'flex-row' : 'flex-col', horizontal && wrap ? 'flex-wrap' : '', gapClass(props.gap), align)}>
+    <div className={cn('flex min-w-0', horizontal ? 'flex-row' : 'flex-col', horizontal && wrap ? 'flex-wrap' : '', gapClass(props.gap), align, runtime.streaming && streamEntry)}>
       {children}
     </div>
   )
 }
 
-export function GridComp({ props, children }: GenUiComponentProps) {
+export function GridComp({ props, children, runtime }: GenUiComponentProps) {
   const cols = num(props.columns, 2)
   const colClass =
     cols >= 4
-      ? 'grid-cols-1 @md:grid-cols-2 @lg:grid-cols-4'
+      ? 'grid-cols-1 @xs:grid-cols-2 @2xl:grid-cols-4'
       : cols === 3
-        ? 'grid-cols-1 @md:grid-cols-3'
+        ? 'grid-cols-1 @lg:grid-cols-3'
         : cols === 1
           ? 'grid-cols-1'
-          : 'grid-cols-1 @md:grid-cols-2'
-  return <div className={cn('grid min-w-0', colClass, gapClass(props.gap))}>{children}</div>
+          : 'grid-cols-1 @xs:grid-cols-2'
+  return <div className={cn('@container grid min-w-0', colClass, gapClass(props.gap), runtime.streaming && streamEntry)}>{children}</div>
 }
 
 function cardToneClass(tone: string): string {
@@ -64,19 +67,19 @@ export function CardComp({ props, children, runtime }: GenUiComponentProps) {
   const [detailOpen, setDetailOpen] = useState(props.defaultOpen === true)
   const hasHeader = Boolean(eyebrow || title || description || tags.length > 0)
   return (
-    <div className={cn('min-w-0 rounded-xl border p-3', cardToneClass(tone))} data-testid="gen-ui-card-block">
+    <div className={cn('@container min-w-0 rounded-xl border p-3 wrap-anywhere @lg:p-4', cardToneClass(tone))} data-testid="gen-ui-card-block">
       {eyebrow ? (
         <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
           {eyebrow}
         </p>
       ) : null}
       {title ? (
-        <p className={cn('text-xs font-semibold tracking-tight text-foreground', eyebrow && 'mt-0.5')}>
+        <p className={cn('text-sm font-semibold tracking-tight text-foreground', eyebrow && 'mt-0.5')}>
           {title}
         </p>
       ) : null}
       {description ? (
-        <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{description}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
       ) : null}
       {tags.length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1">

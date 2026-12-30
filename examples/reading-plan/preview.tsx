@@ -1,3 +1,4 @@
+import { Brand } from './brand.js'
 import { useEffect, useState } from 'react'
 import type { GenUiStreamResult } from '@yitom/genui-core'
 import { Button } from '@yitom/genui-react/primitives/button'
@@ -72,15 +73,7 @@ export function Preview() {
   return (
     <main className="mx-auto max-w-5xl px-5 pb-12 text-foreground sm:px-10">
       <header className="flex items-center justify-between border-b border-border py-5 sm:py-7">
-        <div className="flex items-center gap-2 font-semibold">
-          <span aria-hidden className="flex h-5 items-end gap-0.5">
-            <i className="h-4 w-1.5 rounded-xs bg-primary" />
-            <i className="h-5 w-1.5 rounded-xs bg-ink" />
-            <i className="h-4 w-1.5 origin-bottom rotate-[-14deg] rounded-xs bg-finish" />
-          </span>
-          <span className="text-xl tracking-tight">GenUI</span>
-          <span className="ml-1 font-mono text-xs font-normal text-muted-foreground">0.1.2</span>
-        </div>
+        <Brand />
         <Button size="sm" variant="outline" disabled={streaming} className="rounded-full border-border px-4"
           onClick={() => { setPlan(initial); setCursor(0) }}>
           {streaming ? '正在生成…' : '重播生成过程'}

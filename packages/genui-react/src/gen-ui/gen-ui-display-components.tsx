@@ -291,18 +291,18 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
         ? 'text-destructive'
         : 'text-muted-foreground'
   return (
-    <div className="min-w-0 rounded-xl border border-border/60 bg-card/70 px-3 py-2.5" data-testid="gen-ui-metric">
-      <p className="truncate text-[11px] text-muted-foreground">{label}</p>
-      <div className="mt-1 flex items-baseline justify-between gap-2">
-        <span className="truncate text-lg font-semibold tracking-tight text-foreground">{value}</span>
+    <div className="min-w-0 rounded-xl border border-border/70 bg-card p-3 wrap-anywhere @lg:p-4" data-testid="gen-ui-metric">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 tabular-nums">
+        <span className="min-w-0 text-lg leading-tight @lg:text-xl font-semibold tracking-tight text-foreground">{value}</span>
         {delta ? (
-          <span className={cn('inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium', trendCls)}>
+          <span className={cn('inline-flex min-w-0 items-center gap-0.5 text-[11px] font-medium', trendCls)}>
             {trend === 'up' ? <ArrowUpRight className="size-3" /> : trend === 'down' ? <ArrowDownRight className="size-3" /> : <Minus className="size-3" />}
             {delta}
           </span>
         ) : null}
       </div>
-      {hint ? <p className="mt-0.5 truncate text-[10px] text-muted-foreground/80">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
     </div>
   )
 }
@@ -437,7 +437,7 @@ export function ChartComp({ props, runtime }: GenUiComponentProps) {
 
   return (
     <GenUiChart
-      chartType={str(props.chartType ?? props.kind, 'bar')}
+      chartType={rStr(props.chartType ?? props.kind, scope, 'bar')}
       title={rStr(props.title, scope) || undefined}
       data={data}
       xKey={str(props.xKey) || undefined}

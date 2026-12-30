@@ -1,0 +1,44 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { Report, reportLines } from './report.js'
+
+it('switches the built-in chart locally and restores the default report on replay', () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const chart = () => host.querySelector('[data-chart-type]')?.getAttribute('data-chart-type')
+  const click = (label: string) => {
+    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)
+    if (!button) throw new Error(label)
+    act(() => button.click())
+  }
+  try {
+    act(() => root.render(<Report />))
+    expect(host.textContent).toContain('6,480 页')
+    expect(chart()).toBe('area')
+    click('折线图')
+    expect(chart()).toBe('line')
+    click('柱状图')
+    expect(chart()).toBe('bar')
+    click('深色')
+    expect(host.querySelector('.report.dark')).toBeTruthy()
+    click('重播生成过程')
+    expect(chart()).toBeUndefined()
+    for (let i = 1; i < reportLines.length; i++) {
+      act(() => vi.advanceTimersByTime(500))
+      expect(host.querySelector('[inert]')).toBeTruthy()
+      expect(host.querySelector('[class*="starting:opacity-0"]')).toBeTruthy()
+    }
+    act(() => vi.advanceTimersByTime(500))
+    expect(host.querySelector('[inert]')).toBeNull()
+    expect(host.querySelector('[class*="starting:opacity-0"]')).toBeNull()
+    expect(chart()).toBe('area')
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})

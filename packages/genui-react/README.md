@@ -80,3 +80,16 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 `GenUI` 和 `GenUiSource` 在客户端提交新解析结果后调用 `onParseResult`。它提供应用宿主补丁前的只读快照，包含 `appliedLines`、`elementCount`、`diagnostics`、`spec` 和 `failed`。尚未形成新记录的分片不会重复上报相同快照。用户交互请监听 `onStateChange`，服务端渲染请直接调用 Core。
 
 原有聊天集成继续使用 `@yitom/chat-ui/gen-ui` 或 `@yitom/chat/gen-ui`，保留线程上下文与原提交载荷。单独解析协议可使用 `@yitom/genui-core`。
+
+## 查看图表数据
+
+从 `0.1.3` 开始，`Chart` 的 `chartType` 支持表达式。例如把 `Segmented` 的 `id` 设为 `view`，即可在同一张图上切换类型。
+
+```jsonl
+{"type":"Segmented","props":{"id":"view","options":["area","line","bar"],"defaultValue":"area"}}
+{"type":"Chart","props":{"chartType":"{{view}}","title":"每月阅读量","xKey":"month","series":[{"key":"pages","label":"阅读量"}],"unit":"页","data":[{"month":"1月","pages":320},{"month":"2月","pages":410}]}}
+```
+
+柱状图、折线图和面积图默认显示末项。悬停可以预览，点按可保留选中的读数。用 Tab 聚焦图表后，方向键逐项移动，Home 和 End 跳到首尾，Esc 恢复末项。空值与非数值会留空，零值正常绘制。窄屏会省略部分横轴刻度，读数区始终显示所选项的完整标签。
+
+这些图表使用宿主的 `--chart-1` 至 `--chart-5` 颜色变量。浏览器按容器宽度调整刻度，在服务端或没有 `ResizeObserver` 时按 360 像素的默认宽度布局。

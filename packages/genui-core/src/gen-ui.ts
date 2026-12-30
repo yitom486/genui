@@ -842,7 +842,7 @@ function formatCatalogSection(entries: readonly GenUiCatalogComponentMeta[]): st
 }
 
 const GEN_UI_EXPRESSION_LINE =
-  '本地 0ms 表达式运行时：在 `computed` 定义表达式（支持 `+ - * / % < <= > >= == != && || ! ?:` 与 `has(arr,v)/count(arr)/sum/min/max/clamp/round/abs/if`），在展示文本/数值/`Table.rows`/`Chart.data`/`SvgVisual.svg` 中用 `{{expr}}` 插值，在任意元素用 `visibleWhen` 控制条件显隐。'
+  '本地 0ms 表达式运行时：在 `computed` 定义表达式（支持 `+ - * / % < <= > >= == != && || ! ?:` 与 `has(arr,v)/count(arr)/sum/min/max/clamp/round/abs/if`），在展示文本/数值/`Table.rows`/`Chart.data`/`Chart.chartType`/`SvgVisual.svg` 中用 `{{expr}}` 插值，在任意元素用 `visibleWhen` 控制条件显隐。'
 
 const GEN_UI_SCOPE_LINE =
   '需跨卡联动时，同一回答内的相关卡片使用相同的 sharedScope（1–40 位英文、数字、_ . : -）及状态键。内联示例：`{"meta":{"sharedScope":"watch"}}`。无关卡片省略此字段。'

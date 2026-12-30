@@ -546,7 +546,7 @@ function GenUiCardInstance({
   if (effectiveChrome === 'bare') {
     return (
       <div
-        className={cn('@container min-w-0', className)}
+        className={cn('@container relative min-w-0', className)}
         inert={streaming || undefined}
         aria-busy={streaming || undefined}
         data-gen-ui-chrome="bare"
@@ -558,7 +558,7 @@ function GenUiCardInstance({
           <div
             data-testid="gen-ui-streaming-footer"
             aria-label="正在生成"
-            className="mb-1 h-0.5 w-16 animate-pulse rounded-full bg-primary/45 motion-reduce:animate-none"
+            className="pointer-events-none absolute -top-0.5 left-0 h-0.5 w-16 animate-pulse rounded-full bg-primary/45 motion-reduce:animate-none"
           />
         ) : null}
         {body}
