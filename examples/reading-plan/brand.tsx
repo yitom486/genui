@@ -1,3 +1,5 @@
+import { version } from '../../packages/genui-react/package.json'
+
 export function Brand() {
   return (
     <div className="flex items-center gap-2 font-semibold">
@@ -7,7 +9,7 @@ export function Brand() {
         <i className="h-4 w-1.5 origin-bottom rotate-[-14deg] rounded-xs bg-finish" />
       </span>
       <span className="text-xl tracking-tight">GenUI</span>
-      <span className="ml-1 hidden font-mono sm:inline text-xs font-normal text-muted-foreground">0.1.4</span>
+      <span className="ml-1 hidden font-mono sm:inline text-xs font-normal text-muted-foreground">{version}</span>
     </div>
   )
 }

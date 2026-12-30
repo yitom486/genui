@@ -96,7 +96,7 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 
 ## 搜索与排序
 
-从 `0.1.4` 开始，`Table.search` 可以绑定输入框，`Table.rows` 可以绑定状态中的对象数组。示例中的进度列接受 0 到 100 的数字或百分比字符串。
+从 `0.1.3` 开始，`Table.search` 可以绑定输入框，`Table.rows` 可以绑定状态中的对象数组。示例中的进度列接受 0 到 100 的数字或百分比字符串。
 
 ```jsonl
 {"state":{"books":[{"title":"回到天文台","progress":"9%"},{"title":"湖畔的气象站","progress":85}]}}

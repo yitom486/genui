@@ -77,7 +77,7 @@ bash scripts/check-packages.sh
 
 ## 发布
 
-两个包同步升级版本。常规优化和兼容修复优先递增补丁号，跨版本升级单独规划。调整 React 包对 Core 的依赖范围后，更新锁文件。从默认分支手动运行 `publish.yml` 并输入版本号，或推送匹配标签（例如 `pkg-v0.1.2`）。工作流依次发布并校验 Core 和 React，重复运行时跳过同仓库已发布版本。
+两个包使用同一个版本号。开发期间的多轮改动合并到同一个待发布版本，更新日志只保留一个待发布条目。上一个版本实际发布后，再为下一次发布递增补丁号。调整 React 包对 Core 的依赖范围后，更新锁文件。从默认分支手动运行 `publish.yml` 并输入版本号，或推送匹配标签（例如 `pkg-v0.1.2`）。工作流依次发布并校验 Core 和 React，重复运行时跳过同仓库已发布版本。
 
 两个包均已绑定 [npm Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)。GitHub Actions 使用 `yitom486/genui` 的 `publish.yml` 通过 OIDC 直接发布，Environment 留空。工作流仅在发布任务中授予 `id-token: write`，无需配置 npm 写入令牌。
 
