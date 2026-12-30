@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node",
+      "react",
+      "react-dom"
+    ],
+    "noEmitOnError": true,
+    "paths": {
+      "@yitom/genui-core": [
+        "./packages/genui-core/src/index.ts"
+      ],
+      "@yitom/genui-core/*": [
+        "./packages/genui-core/src/*"
+      ],
+      "@yitom/genui-react": [
+        "./packages/genui-react/src/index.ts"
+      ],
+      "@yitom/genui-react/*": [
+        "./packages/genui-react/src/*"
+      ]
+    }
+  }
+}
