@@ -110,6 +110,8 @@ export function SliderComp({ id: elId, props, runtime }: GenUiComponentProps) {
       </div>
       <input
         type="range"
+        aria-label={label || fieldId}
+        aria-valuetext={unit ? String(val) + unit : undefined}
         min={min}
         max={max}
         step={step}

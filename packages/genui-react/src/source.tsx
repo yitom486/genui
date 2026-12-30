@@ -1,6 +1,6 @@
-import { useId, useMemo, type ReactNode } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import {
-  applyPresentGenUiPatch, parseGenUiStream, toInlinePresentGenUi, type PresentGenUi,
+  applyPresentGenUiPatch, createGenUiStreamParser, type GenUiStreamResult, toInlinePresentGenUi, type PresentGenUi,
   type PresentGenUiPatchEnvelope, type GenUiChrome,
 } from '@yitom/genui-core'
 import { cn } from './primitives/cn.js'
@@ -15,21 +15,24 @@ export interface GenUiSourceProps {
   chrome?: GenUiChrome
   bare?: boolean
   className?: string
+  /** Reports the unpatched parser result after React commits a preview. */
+  onParseResult?: (result: GenUiStreamResult) => void
   children: (result: PresentGenUi, title: string) => ReactNode
 }
 
 /** Render a fenced body after the host has removed its transport framing. */
 export function GenUiSource({
-  cardId, raw, closed, patches, chrome, bare, className, children,
+  cardId, raw, closed, patches, chrome, bare, className, onParseResult, children,
 }: GenUiSourceProps) {
-  // 未闭合流式期间按最后一次换行截断，避免行中逐 token 重算整张组件树
-  const effectiveRaw = closed
-    ? raw
-    : (() => {
-        const lastNl = raw.lastIndexOf('\n')
-        return lastNl >= 0 ? raw.slice(0, lastNl + 1) : ''
-      })()
-  const parsed = useMemo(() => parseGenUiStream(effectiveRaw, { closed }), [effectiveRaw, closed])
+  // Supply cumulative input, never append deltas in render. React can replay or abandon renders.
+  const parser = useMemo(() => createGenUiStreamParser(), [cardId])
+  const parsed = useMemo(() => parser.update(raw, { closed }), [parser, raw, closed])
+  const lastReported = useRef<GenUiStreamResult | null>(null)
+  useEffect(() => {
+    if (!onParseResult || lastReported.current === parsed) return
+    lastReported.current = parsed
+    onParseResult(parsed)
+  }, [onParseResult, parsed])
 
   const present = useMemo(() => {
     let cur = toInlinePresentGenUi(cardId, parsed)
@@ -102,17 +105,20 @@ export function GenUiSource({
 
 export interface GenUIProps extends Omit<GenUiCardProps, 'result'> {
   source: string
+  onParseResult?: GenUiSourceProps['onParseResult']
   cardId?: string
   patches?: readonly PresentGenUiPatchEnvelope[]
 }
 
+const PreviewCard = memo(GenUiCard)
+
 /** A running stream is inert. Pass the accumulated JSONL source on each update. */
-export function GenUI({ source, cardId, patches, streaming = false, ...props }: GenUIProps) {
+export function GenUI({ source, cardId, patches, onParseResult, streaming = false, ...props }: GenUIProps) {
   const fallbackId = useId()
   return (
     <GenUiSource cardId={cardId ?? fallbackId} raw={source} closed={!streaming}
-      patches={patches} chrome={props.chrome} bare={props.bare} className={props.className}>
-      {(result) => <GenUiCard {...props} result={result} streaming={streaming}
+      patches={patches} onParseResult={onParseResult} chrome={props.chrome} bare={props.bare} className={props.className}>
+      {(result) => <PreviewCard {...props} result={result} streaming={streaming}
         renderHeaderActions={streaming ? undefined : props.renderHeaderActions}
         onOpenInPane={streaming ? undefined : props.onOpenInPane}
         chrome={props.chrome ?? result.chrome ?? 'minimal'} />}

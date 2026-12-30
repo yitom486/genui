@@ -7,3 +7,4 @@ export {
   parseGenUiPatchEnvelope, buildGenUiPresentResult,
 } from './envelope.js'
 export * from './selections.js'
+export * from './library.js'

@@ -180,7 +180,8 @@ function extractJsonObjectRecords(
   completeLines: readonly string[],
   closed: boolean,
   diagnostics: GenUiDiagnostic[],
-): ExtractedJsonObjectRecord[] {
+  lineOffset: number,
+) {
   const records: ExtractedJsonObjectRecord[] = []
   let idx = 0
 
@@ -193,14 +194,14 @@ function extractJsonObjectRecords(
 
     const singleParsed = tryParseJsonObject(lineText)
     if (singleParsed) {
-      records.push({ lineNo: idx + 1, value: singleParsed })
+      records.push({ lineNo: lineOffset + idx + 1, value: singleParsed })
       idx += 1
       continue
     }
 
     if (!canStartJsonObject(lineText)) {
       diagnostics.push({
-        path: `line:${idx + 1}`,
+        path: `line:${lineOffset + idx + 1}`,
         message: '无效 JSON 行，已容错跳过',
       })
       idx += 1
@@ -214,7 +215,7 @@ function extractJsonObjectRecords(
         break
       }
       diagnostics.push({
-        path: `line:${idx + 1}`,
+        path: `line:${lineOffset + idx + 1}`,
         message: '无效 JSON 行，已容错跳过',
       })
       idx += 1
@@ -225,20 +226,20 @@ function extractJsonObjectRecords(
       const candidate = completeLines.slice(idx, span.endIdx + 1).join('').trim()
       const multiParsed = tryParseJsonObject(candidate)
       if (multiParsed) {
-        records.push({ lineNo: idx + 1, value: multiParsed })
+        records.push({ lineNo: lineOffset + idx + 1, value: multiParsed })
         idx = span.endIdx + 1
         continue
       }
     }
 
     diagnostics.push({
-      path: `line:${idx + 1}`,
+      path: `line:${lineOffset + idx + 1}`,
       message: '无效 JSON 行，已容错跳过',
     })
     idx += 1
   }
 
-  return records
+  return { records, consumed: idx }
 }
 
 function parseChrome(value: unknown): GenUiChrome | undefined {
@@ -249,16 +250,18 @@ function parseChrome(value: unknown): GenUiChrome | undefined {
     : undefined
 }
 
+interface StreamMeta {
+  title: string
+  summary?: string
+  chrome?: GenUiChrome
+  submitLabel?: string
+  explicitRoot?: string
+  sharedScope?: string
+}
+
 function applyMetaFields(
   meta: Record<string, unknown>,
-  acc: {
-    title: string
-    summary?: string
-    chrome?: GenUiChrome
-    submitLabel?: string
-    explicitRoot?: string
-    sharedScope?: string
-  },
+  acc: StreamMeta,
 ) {
   if (typeof meta.title === 'string' && meta.title.trim()) {
     acc.title = meta.title.trim().slice(0, PRESENT_MAX_TITLE_CHARS)
@@ -324,6 +327,15 @@ export function parseGenUiStream(
     }
   }
 
+  const whole = parseWhole(trimmed, defaultTitle, closed)
+  if (whole) return whole
+  const doc = createDocument(defaultTitle)
+  const end = closed ? raw.length : raw.lastIndexOf('\n') + 1
+  applyLines(doc, raw.slice(0, end), closed)
+  return snapshot(doc, closed)
+}
+
+function parseWhole(trimmed: string, defaultTitle: string, closed: boolean): GenUiStreamResult | undefined {
   // 整块 JSON 兜底：若整体本身就是一个合法的完整 Spec/Envelope JSON 对象（常见于未按行改写的模型或美化多行 JSON）
   if (trimmed.startsWith('{')) {
     const whole = tryParseJsonObject(trimmed)
@@ -333,16 +345,7 @@ export function parseGenUiStream(
         isPlainGenUiObject(whole.spec) ||
         (closed && typeof whole.type === 'string'))
     ) {
-      const acc: {
-        title: string
-        summary?: string
-        chrome?: GenUiChrome
-        submitLabel?: string
-        explicitRoot?: string
-        sharedScope?: string
-      } = {
-        title: defaultTitle,
-      }
+      const acc: StreamMeta = { title: defaultTitle }
       applyMetaFields(whole, acc)
       const specCandidate = isPlainGenUiObject(whole.spec)
         ? (acc.sharedScope && !whole.spec.sharedScope
@@ -376,31 +379,36 @@ export function parseGenUiStream(
       }
     }
   }
+}
 
-  // 行级 JSONL 流式解析
-  const rawLines = raw.match(/[^\n]*\n|[^\n]+$/g) ?? []
-  const completeLines = closed
-    ? rawLines
-    : rawLines.filter((line) => line.endsWith('\n'))
+interface StreamDocument {
+  meta: StreamMeta
+  elements: Record<string, GenUiElement>
+  state: Record<string, unknown>
+  computed: Record<string, string>
+  syntax: GenUiDiagnostic[]
+  diagnostics: GenUiDiagnostic[]
+  appliedLines: number
+  hasExplicitRootId: boolean
+  lineCount: number
+  offset: number
+}
 
-  const acc: {
-    title: string
-    summary?: string
-    chrome?: GenUiChrome
-    submitLabel?: string
-    explicitRoot?: string
-    sharedScope?: string
-  } = {
-    title: defaultTitle,
+function createDocument(title: string): StreamDocument {
+  return {
+    meta: { title }, elements: {}, state: {}, computed: {}, syntax: [], diagnostics: [],
+    appliedLines: 0, hasExplicitRootId: false, lineCount: 0, offset: 0,
   }
-  const elements: Record<string, GenUiElement> = {}
-  const state: Record<string, unknown> = {}
-  const computed: Record<string, string> = {}
-  const diagnostics: GenUiDiagnostic[] = []
-  let appliedLines = 0
-  let hasExplicitRootId = false
+}
 
-  const records = extractJsonObjectRecords(completeLines, closed, diagnostics)
+function applyLines(doc: StreamDocument, input: string, closed: boolean) {
+  const { meta: acc, elements, state, computed, diagnostics } = doc
+  const lines = input.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const previousErrors = doc.syntax.length
+  const { records, consumed } = extractJsonObjectRecords(lines, closed, doc.syntax, doc.lineCount)
+  // Only commit complete objects. Keep a multiline tail available for the next chunk.
+  for (let i = 0; i < consumed; i++) doc.offset += lines[i]!.length
+  doc.lineCount += consumed
 
   for (const { lineNo, value: parsed } of records) {
     let consumed = false
@@ -419,7 +427,7 @@ export function parseGenUiStream(
           }
         }
       }
-      appliedLines += 1
+      doc.appliedLines += 1
       continue
     }
 
@@ -474,7 +482,7 @@ export function parseGenUiStream(
       for (const [rawId, rawEl] of Object.entries(parsed.elements)) {
         const elId = rawId.trim()
         if (!elId) continue
-        if (elId === 'root') hasExplicitRootId = true
+        if (elId === 'root') doc.hasExplicitRootId = true
         const err = flattenGenUiElementIntoMap(
           elId,
           rawEl,
@@ -503,7 +511,7 @@ export function parseGenUiStream(
             ? elementCandidate.id.trim()
             : ''
       if (explicitId === 'root') {
-        hasExplicitRootId = true
+        doc.hasExplicitRootId = true
       }
       const rawId = explicitId || `el_${lineNo}`
 
@@ -528,7 +536,7 @@ export function parseGenUiStream(
     }
 
     if (consumed) {
-      appliedLines += 1
+      doc.appliedLines += 1
     } else {
       diagnostics.push({
         path: `line:${lineNo}`,
@@ -536,7 +544,14 @@ export function parseGenUiStream(
       })
     }
   }
+  return records.length > 0 || doc.syntax.length !== previousErrors
+}
 
+// Synthetic roots and validation warnings belong to this preview only.
+function snapshot(doc: StreamDocument, closed: boolean): GenUiStreamResult {
+  const { meta: acc, state, computed, appliedLines, hasExplicitRootId } = doc
+  const diagnostics = [...doc.syntax, ...doc.diagnostics]
+  let elements = doc.elements
   const elementKeys = Object.keys(elements)
   if (elementKeys.length === 0) {
     return {
@@ -567,6 +582,7 @@ export function parseGenUiStream(
       syntheticRoot = `__gen_ui_root_${suffix}`
       suffix += 1
     }
+    elements = { ...elements }
     elements[syntheticRoot] = {
       type: 'Stack',
       props: { direction: 'vertical', gap: 'sm' },
@@ -653,6 +669,85 @@ export function parseGenUiStream(
     appliedLines,
     diagnostics: [...diagnostics, ...(normalized.warnings ?? [])],
     failed: false,
+  }
+}
+
+export interface GenUiStreamParser {
+  /** Feed newly received text only. */
+  push(chunk: string): GenUiStreamResult
+  /** Supply the entire current body, including any edits or truncation. */
+  update(source: string, options?: { closed?: boolean }): GenUiStreamResult
+  /** Include the final unterminated line and apply whole-document recovery. */
+  finish(tail?: string): GenUiStreamResult
+  reset(): void
+}
+
+/** One parser per stream. Treat returned snapshots as read-only. */
+export function createGenUiStreamParser(options: { defaultTitle?: string } = {}): GenUiStreamParser {
+  const title = options.defaultTitle?.trim() || GEN_UI_DEFAULT_INLINE_TITLE
+  let source = ''
+  let preview = ''
+  let doc = createDocument(title)
+  let result: GenUiStreamResult | undefined
+  let finished = false
+  let possibleEnvelope = true
+
+  function reset() {
+    source = ''
+    preview = ''
+    doc = createDocument(title)
+    result = undefined
+    finished = false
+    possibleEnvelope = true
+  }
+
+  function update(next: string, { closed = false } = {}): GenUiStreamResult {
+    if (finished && closed && source === next && result) return result
+    if (finished || !next.startsWith(preview)) reset()
+    source = next
+    if (closed) {
+      // The final input can be a single tree, a complete envelope or a damaged last line.
+      // Reconcile once using the canonical parser and release the mutable accumulator.
+      result = parseGenUiStream(next, { closed: true, defaultTitle: title })
+      finished = true
+      preview = ''
+      doc = createDocument(title)
+      return result
+    }
+
+    const end = next.lastIndexOf('\n') + 1
+    if (result && end === preview.length) return result
+    preview = next.slice(0, end)
+    // A solitary spec/envelope has different semantics from a row within a JSONL stream.
+    if (possibleEnvelope && preview.trimEnd().endsWith('}')) {
+      const whole = parseWhole(preview.trim(), title, false)
+      if (whole) {
+        result = whole
+        return result
+      }
+    }
+    const changed = applyLines(doc, preview.slice(doc.offset), false)
+    if (!changed && result) return result
+    // Whitespace and partial objects never decide the format. An oversized pretty-printed
+    // envelope may also outlive the line scanner's recovery limit.
+    if (changed && (doc.lineCount <= MAX_MULTILINE_OBJECT_LINES || !doc.syntax.length)) {
+      possibleEnvelope = false
+    }
+    result = snapshot(doc, false)
+    return result
+  }
+
+  return {
+    push(chunk) {
+      if (!finished && result && !chunk.includes('\n')) {
+        source += chunk
+        return result
+      }
+      return update(source + chunk)
+    },
+    update,
+    finish: (tail = '') => update(source + tail, { closed: true }),
+    reset,
   }
 }
 

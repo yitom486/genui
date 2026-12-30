@@ -1,0 +1,20 @@
+@import "tailwindcss" source(none);
+@import "../../packages/genui-react/styles.css";
+@source "./preview.tsx";
+
+@theme {
+  --color-ink: #123b38;
+  --color-mint: #a7e4c9;
+  --color-finish: #ffc784;
+  --color-foreground: #173834;
+  --color-background: #f7f8f4;
+  --color-card: #fff;
+  --color-primary: #00765d;
+  --color-primary-foreground: #fff;
+  --color-muted: #e2ece6;
+  --color-muted-foreground: #526963;
+  --color-border: #d5dfdb;
+  --color-ring: var(--color-primary);
+  --color-accent: var(--color-muted);
+  --color-accent-foreground: var(--color-ink);
+}

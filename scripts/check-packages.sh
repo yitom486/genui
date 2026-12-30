@@ -12,13 +12,31 @@ node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { parseGenUiStream, GEN_UI_BUILTIN_TYPES } from '@yitom/genui-core'
-import { GenUI, DEFAULT_GEN_UI_CATALOG } from '@yitom/genui-react'
+import { createGenUiLibrary, createGenUiStreamParser, parseGenUiStream, GEN_UI_BUILTIN_TYPES } from '@yitom/genui-core'
+import { createGenUiCatalog, GenUI, DEFAULT_GEN_UI_CATALOG } from '@yitom/genui-react'
 const source = '{"state":{"episodes":3},"computed":{"minutes":"episodes*24"}}\n{"type":"Text","props":{"content":"{{minutes}} minutes"}}'
 assert.ok(parseGenUiStream(source, { closed: true }).spec)
 assert.match(renderToStaticMarkup(createElement(GenUI, { source })), /72 minutes/)
 assert.deepEqual(Object.keys(DEFAULT_GEN_UI_CATALOG).sort(), [...GEN_UI_BUILTIN_TYPES].sort())
 assert.ok(import.meta.resolve('@yitom/genui-react/styles.css'))
+
+const library = createGenUiLibrary({
+  Duration: { description: '播放时长', props: { minutes: { type: 'number' } } },
+})
+const parser = createGenUiStreamParser()
+const head = '{"state":{"episodes":3},"computed":{"minutes":"episodes * 24"}}\n'
+const last = '{"type":"Duration","props":{"minutes":"{{minutes}}"}}'
+assert.equal(parser.push(head).appliedLines, 1)
+const result = parser.finish(last)
+assert.ok(result.spec)
+assert.deepEqual(library.validate(result.spec), [])
+assert.match(library.inlinePrompt, /Duration\(\{ minutes: number \}\)/)
+const catalog = createGenUiCatalog(library, {
+  Duration: ({ props }) => createElement('strong', null, props.minutes.toFixed(1) + ' min'),
+})
+const html = renderToStaticMarkup(createElement(GenUI, { source: head + last, catalog }))
+assert.match(html, /<strong>72\.0 min<\/strong>/)
+
 for (const name of ['chat','chat-core','chat-ui','contracts','chat-session']) {
   assert.throws(() => import.meta.resolve('@yitom/' + name), {code: 'ERR_MODULE_NOT_FOUND'})
 }

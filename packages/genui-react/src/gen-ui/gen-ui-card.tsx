@@ -116,7 +116,7 @@ function renderGenUiElement(
     renderGenUiElement(cid, elements, catalog, runtime, nextVisiting, depth + 1),
   )
 
-  const Comp = catalog[el.type]
+  const Comp = Object.hasOwn(catalog, el.type) ? catalog[el.type] : undefined
   if (!Comp) {
     return (
       <UnknownGenUiElement key={elementId} type={el.type}>

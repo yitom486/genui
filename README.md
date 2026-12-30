@@ -7,6 +7,23 @@
 | [@yitom/genui-core](packages/genui-core/README.md) | 校验、JSONL 解析、表达式、跨卡片状态与增量更新，无运行时依赖 |
 | [@yitom/genui-react](packages/genui-react/README.md) | React 组件、交互、33 种内置组件和 14 种 SVG 图表 |
 
+## 试用阅读计划示例
+
+增量解析和扩展组件接口从 `0.1.2` 开始提供。克隆仓库后，在根目录执行以下命令。
+
+```bash
+bun install --frozen-lockfile
+bun run demo
+```
+
+用浏览器直接打开 `examples/reading-plan/dist/index.html`。这个文件包含脚本和样式，无需运行服务器或提供模型密钥。
+
+1. 将每天阅读量设为 15 页。打开「周末也读书」，预计时间从 4 周变成 3 周。日历最后一格显示读完那天的实际页数。
+2. 展开「查看 JSONL」，点击「重播生成过程」。页面用固定样本模拟逐行到达，流结束后可操作控件。
+3. 点击「插入错误行」，检查第 4 行的诊断和其他组件。移除错误行后保留当前选择。
+
+[协议和组件声明](examples/reading-plan/library.ts)可供服务端生成模型提示词。[React 示例](examples/reading-plan/reading-plan.tsx)把同一份声明绑定到自定义组件，[演示页面](examples/reading-plan/preview.tsx)用 `onStateChange` 和 `onParseResult` 分别更新日历与解析信息。
+
 ## 在 React 中使用
 
 ```bash
@@ -46,9 +63,11 @@ bash scripts/check-packages.sh
 
 最后一步在临时目录里安装 npm 压缩包并用 Node 做服务端渲染测试，可发现工作区别名掩盖的依赖缺失。
 
+用 `bun run bench:stream` 对比整段重解析和增量预览。脚本分别逐行输入 50、100、200 个文本组件，两个方法使用相同的累计字符串，校验最后一个预览结果一致。每组预热两轮，再取七轮累计耗时的中位数。结果只包含解析，不计流结束时的完整校验、网络与 React 渲染。
+
 ## 发布
 
-两个包同步升级版本。调整 React 包对 Core 的依赖范围后，更新锁文件。从默认分支手动运行 `publish.yml` 并输入版本号，或推送匹配标签（例如 `pkg-v0.1.1`）。工作流依次发布并校验 Core 和 React，重复运行时跳过同仓库已发布版本。
+两个包同步升级版本。常规优化和兼容修复优先递增补丁号，跨版本升级单独规划。调整 React 包对 Core 的依赖范围后，更新锁文件。从默认分支手动运行 `publish.yml` 并输入版本号，或推送匹配标签（例如 `pkg-v0.1.2`）。工作流依次发布并校验 Core 和 React，重复运行时跳过同仓库已发布版本。
 
 两个包均已绑定 [npm Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)。GitHub Actions 使用 `yitom486/genui` 的 `publish.yml` 通过 OIDC 直接发布，Environment 留空。工作流仅在发布任务中授予 `id-token: write`，无需配置 npm 写入令牌。
 

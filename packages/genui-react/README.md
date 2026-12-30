@@ -39,4 +39,44 @@ export function WatchTime() {
 
 同一张卡片在流式更新和重新渲染时应保持 `cardId` 不变。复用同一位置展示另一张卡片时，请传入新的 `cardId`。切换后，新卡片可以独立提交，已卸载卡片的工具返回值也不会再写入共享状态。宿主已发出的请求仍可能在后台执行。
 
+## 扩展组件和接收诊断（0.1.2）
+
+同时安装版本匹配的 `@yitom/genui-core` 和 `@yitom/genui-react`。在组件外创建声明和目录，避免刷新时重新创建渲染器。
+
+```tsx
+import { createGenUiLibrary } from '@yitom/genui-core'
+import { createGenUiCatalog, GenUI } from '@yitom/genui-react'
+
+const library = createGenUiLibrary({
+  Duration: {
+    description: '显示播放时长',
+    props: { minutes: { type: 'number' }, label: { type: 'string', optional: true } },
+  },
+})
+const catalog = createGenUiCatalog(library, {
+  Duration: ({ props }) => (
+    <strong>{props.label ?? '时长'} {props.minutes.toFixed(1)} 分钟</strong>
+  ),
+})
+
+export function Preview({ source, streaming }: { source: string, streaming: boolean }) {
+  return <GenUI cardId="watch" source={source} streaming={streaming} catalog={catalog}
+    onParseResult={({ diagnostics, spec }) => {
+      const issues = !streaming && spec ? library.validate(spec) : []
+      for (const issue of [...diagnostics, ...issues]) console.warn(issue.path, issue.message)
+    }} />
+}
+```
+
+可以用下面两行作为 `source`。第一行设置状态，第二行把计算结果交给 `Duration`。结束时设 `streaming={false}` 即可看到 72.0 分钟。
+
+```jsonl
+{"state":{"episodes":3},"computed":{"minutes":"episodes * 24"}}
+{"type":"Duration","props":{"minutes":"{{minutes}}"}}
+```
+
+扩展渲染器只收到声明过的属性。必填字段缺失或类型不符时，当前组件显示提示，子节点和其他组件仍可显示。动态表达式会随交互重新求值。已有项目也可直接传普通 `catalog`。
+
+`GenUI` 和 `GenUiSource` 在客户端提交新解析结果后调用 `onParseResult`。它提供应用宿主补丁前的只读快照，包含 `appliedLines`、`elementCount`、`diagnostics`、`spec` 和 `failed`。尚未形成新记录的分片不会重复上报相同快照。用户交互请监听 `onStateChange`，服务端渲染请直接调用 Core。
+
 原有聊天集成继续使用 `@yitom/chat-ui/gen-ui` 或 `@yitom/chat/gen-ui`，保留线程上下文与原提交载荷。单独解析协议可使用 `@yitom/genui-core`。
