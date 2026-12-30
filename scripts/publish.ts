@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { GENUI_PACKAGES, releaseVersion } from './packages.js'
+import { GENUI_PACKAGES, releaseVersion, waitForPackage } from './packages.js'
 
 const checkOnly = process.argv.includes('--check')
 const packages = GENUI_PACKAGES.map((name) => {
@@ -49,10 +49,6 @@ for (const { cwd, pkg } of packages) {
   const result = spawnSync('npm', ['publish', '--access', 'public', '--provenance', '--registry', registry],
     { cwd, stdio: 'inherit' })
   if (result.status !== 0) process.exit(result.status ?? 1)
-  let visible = false
-  for (let attempt = 0; attempt < 12; attempt++) {
-    if (await exists(pkg.name)) { visible = true; break }
-    await new Promise((resolve) => setTimeout(resolve, 5000))
-  }
-  if (!visible) throw new Error('Package not yet visible on npm: ' + pkg.name)
+  console.log('Waiting for npm to serve', pkg.name, version)
+  await waitForPackage(pkg.name, exists)
 }
