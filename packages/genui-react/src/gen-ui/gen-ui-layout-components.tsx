@@ -27,17 +27,28 @@ export function StackComp({ props, children, runtime }: GenUiComponentProps) {
   )
 }
 
-export function GridComp({ props, children, runtime }: GenUiComponentProps) {
+const wideCells = new Set(['Grid', 'Stack', 'Card', 'Stepper', 'Tabs', 'Accordion', 'Chart', 'Table', 'Matrix', 'Compare'])
+
+export function GridComp({ id, props, children, runtime }: GenUiComponentProps) {
   const cols = num(props.columns, 2)
-  const colClass =
-    cols >= 4
-      ? 'grid-cols-1 @xs:grid-cols-2 @2xl:grid-cols-4'
-      : cols === 3
-        ? 'grid-cols-1 @lg:grid-cols-3'
-        : cols === 1
-          ? 'grid-cols-1'
-          : 'grid-cols-1 @xs:grid-cols-2'
-  return <div className={cn('@container grid min-w-0', colClass, gapClass(props.gap), runtime.streaming && streamEntry)}>{children}</div>
+  const { elements } = runtime.result.spec
+  const wide = elements[id]?.children?.some(child => wideCells.has(elements[child]?.type ?? ''))
+  const colClass = cn(
+    'grid-cols-1',
+    cols >= 2 && (wide ? '@xl:grid-cols-2' : '@xs:grid-cols-2'),
+    cols === 3 && (wide
+      ? '@3xl:grid-cols-3 @xl:@max-3xl:[&>:last-child:nth-child(odd)]:col-span-2'
+      : '@lg:grid-cols-3 @xs:@max-lg:[&>:last-child:nth-child(odd)]:col-span-2'),
+    cols >= 4 && (wide ? '@5xl:grid-cols-4' : '@2xl:grid-cols-4'),
+  )
+  // A container query sees an ancestor, never the querying grid itself.
+  return (
+    <div className="@container w-full min-w-0">
+      <div className={cn('grid min-w-0', colClass, gapClass(props.gap), runtime.streaming && streamEntry)}>
+        {children}
+      </div>
+    </div>
+  )
 }
 
 function cardToneClass(tone: string): string {
@@ -196,21 +207,20 @@ export function AccordionComp({ props, childNodes, runtime }: GenUiComponentProp
   const rawItems = Array.isArray(props.items) ? (props.items as Array<Record<string, unknown>>) : []
   const multiple = props.multiple === true
   const scope = runtime.resolvedState
-  const [openIndices, setOpenIndices] = useState<number[]>(() => {
-    const initial: number[] = []
-    rawItems.forEach((item, idx) => {
-      if (item && typeof item === 'object' && item.defaultOpen === true) {
-        if (multiple || initial.length === 0) initial.push(idx)
-      }
-    })
-    return initial
+  const groupId = useId()
+  const keys = rawItems.map((item, index) => {
+    const id = str(item?.id)
+    return id ? 'id-' + id : 'index-' + index
+  })
+  const [openKeys, setOpenKeys] = useState<string[]>(() => {
+    const defaults = keys.filter((_, index) => rawItems[index]?.defaultOpen === true)
+    return multiple ? defaults : defaults.slice(0, 1)
   })
   if (rawItems.length === 0) return null
-  const toggle = (idx: number) => {
-    setOpenIndices((prev) => {
-      const has = prev.includes(idx)
-      if (multiple) return has ? prev.filter((i) => i !== idx) : [...prev, idx]
-      return has ? [] : [idx]
+  const toggle = (key: string) => {
+    setOpenKeys(prev => {
+      if (prev.includes(key)) return prev.filter(item => item !== key)
+      return multiple ? [...prev, key] : [key]
     })
   }
   return (
@@ -222,34 +232,39 @@ export function AccordionComp({ props, childNodes, runtime }: GenUiComponentProp
         const badge = rStr(obj.badge, scope)
         const content = rStr(obj.content ?? obj.text, scope)
         const child = childNodes?.[idx]
-        const open = openIndices.includes(idx)
+        const key = keys[idx]!
+        const open = openKeys.includes(key)
+        const panelId = groupId + '-panel-' + idx
         return (
-          <div key={str(obj.id, String(idx))} className="min-w-0">
+          <div key={key} className="min-w-0">
             <button
               type="button"
               aria-expanded={open}
-              onClick={() => toggle(idx)}
+              aria-controls={panelId}
+              onClick={() => toggle(key)}
               className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-xs font-medium text-foreground">{title}</span>
+                  <span className="wrap-anywhere text-xs font-medium text-foreground">{title}</span>
                   {badge ? (
                     <span className="shrink-0 rounded-full border border-border/60 bg-muted/50 px-1.5 py-0.25 text-[10px] font-medium text-muted-foreground">
                       {badge}
                     </span>
                   ) : null}
                 </div>
-                {subtitle ? <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{subtitle}</p> : null}
+                {subtitle ? <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">{subtitle}</p> : null}
               </div>
-              <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open ? 'rotate-180' : '')} />
+              <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform', open ? 'rotate-180' : '')} />
             </button>
-            {open ? (
-              <div className="space-y-2 border-t border-border/40 bg-background/40 px-3 py-2.5 text-xs leading-relaxed text-foreground/90">
-                {content ? <div className="space-y-1 break-words [overflow-wrap:anywhere]">{renderGenUiRichText(content)}</div> : null}
-                {child ?? null}
-              </div>
-            ) : null}
+            <div id={panelId} hidden={!open}>
+              {open && (
+                <div className="space-y-2 border-t border-border/40 bg-background/40 px-3 py-2.5 text-xs leading-relaxed text-foreground/90">
+                  {content ? <div className="space-y-1 break-words [overflow-wrap:anywhere]">{renderGenUiRichText(content)}</div> : null}
+                  {child ?? null}
+                </div>
+              )}
+            </div>
           </div>
         )
       })}
@@ -259,6 +274,7 @@ export function AccordionComp({ props, childNodes, runtime }: GenUiComponentProp
 
 export function StepperComp({ id: elId, props, childNodes, runtime }: GenUiComponentProps) {
   const fieldId = str(props.id, elId)
+  const groupId = useId()
   const rawSteps = Array.isArray(props.steps) ? (props.steps as Array<Record<string, unknown>>) : []
   const scope = runtime.resolvedState
   const maxIdx = Math.max(0, rawSteps.length - 1)
@@ -284,7 +300,7 @@ export function StepperComp({ id: elId, props, childNodes, runtime }: GenUiCompo
 
   return (
     <div className="min-w-0 space-y-2.5 rounded-xl border border-border/60 bg-card/60 p-3" data-testid="gen-ui-stepper">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border/45 pb-2.5" role="tablist">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border/45 pb-2.5" role="tablist" aria-label={str(props.label) || '步骤'}>
         {rawSteps.map((st, idx) => {
           const obj = (st ?? {}) as Record<string, unknown>
           const title = rStr(obj.title, scope, `${idx + 1}`)
@@ -295,10 +311,14 @@ export function StepperComp({ id: elId, props, childNodes, runtime }: GenUiCompo
               key={str(obj.id, String(idx))}
               type="button"
               role="tab"
+              id={groupId + '-step-' + idx}
+              tabIndex={isCurrent ? 0 : -1}
+              aria-controls={groupId + '-panel'}
+              onKeyDown={moveSelection}
               aria-selected={isCurrent}
               onClick={() => goTo(idx)}
               className={cn(
-                'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                'inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-2xl border px-2.5 py-1 text-xs font-medium motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
                 isCurrent
                   ? 'border-primary/60 bg-primary text-primary-foreground shadow-2xs'
                   : isDone
@@ -307,13 +327,14 @@ export function StepperComp({ id: elId, props, childNodes, runtime }: GenUiCompo
               )}
             >
               <span className="font-mono text-[10px] tabular-nums">{idx + 1}</span>
-              <span className="max-w-[10rem] truncate">{title}</span>
+              <span className="min-w-0 max-w-[12rem] wrap-anywhere">{title}</span>
             </button>
           )
         })}
       </div>
 
-      <div className="min-w-0 space-y-1.5 px-0.5">
+      <div id={groupId + '-panel'} role="tabpanel" tabIndex={0} aria-labelledby={groupId + '-step-' + activeIdx}
+        className="min-w-0 space-y-1.5 rounded-md px-0.5 wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-foreground">{stepTitle}</p>
@@ -333,7 +354,7 @@ export function StepperComp({ id: elId, props, childNodes, runtime }: GenUiCompo
         {child ?? null}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2">
         <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
           步骤 {activeIdx + 1} / {rawSteps.length}
         </span>

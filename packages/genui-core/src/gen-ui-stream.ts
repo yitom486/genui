@@ -706,9 +706,14 @@ export function createGenUiStreamParser(options: { defaultTitle?: string } = {})
     if (finished || !next.startsWith(preview)) reset()
     source = next
     if (closed) {
-      // The final input can be a single tree, a complete envelope or a damaged last line.
-      // Reconcile once using the canonical parser and release the mutable accumulator.
-      result = parseGenUiStream(next, { closed: true, defaultTitle: title })
+      // Two independent, well-formed records rule out a single tree or envelope.
+      // The scanner leaves any partial multiline object at doc.offset.
+      if (doc.appliedLines >= 2 && doc.syntax.length === 0) {
+        applyLines(doc, next.slice(doc.offset), true)
+        result = snapshot(doc, true)
+      } else {
+        result = parseGenUiStream(next, { closed: true, defaultTitle: title })
+      }
       finished = true
       preview = ''
       doc = createDocument(title)

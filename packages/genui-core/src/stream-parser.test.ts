@@ -114,3 +114,34 @@ describe('createGenUiStreamParser', () => {
     expect(stream.update(first + explicit)).toEqual(parseGenUiStream(first + explicit))
   })
 })
+
+it('reconciles only the pending tail after confirmed JSONL records', () => {
+  const head = first + '{"id":"a","type":"Text","props":{"content":"A"}}\n'
+  const stream = createGenUiStreamParser()
+  const early = stream.push(head)
+  const tail = '{"op":"remove","id":"a"}\n{"type":"Badge"}'
+  const expected = parseGenUiStream(head + tail, { closed: true })
+  const spy = vi.spyOn(JSON, 'parse')
+  try {
+    const result = stream.finish(tail)
+    expect(spy.mock.calls.map(([input]) => input)).not.toContain(first.trim())
+    expect(result).toEqual(expected)
+  } finally {
+    spy.mockRestore()
+  }
+  expect(early.spec?.elements.a).toBeDefined()
+})
+
+it('keeps the closing semantics of a single tree, rewritten input and unresolved roots', () => {
+  for (const body of [
+    first, first + first, first + first + '{"type":"Bad",\n',
+    '{"meta":{"root":"absent"}}\n' + first + first,
+    first + '{"type":"Grid",\n"children":[{"type":"Text"}]}\n',
+  ]) {
+    const stream = createGenUiStreamParser()
+    stream.update(body)
+    expect(stream.finish()).toEqual(parseGenUiStream(body, { closed: true }))
+    stream.update(first + first)
+    expect(stream.update(body, { closed: true })).toEqual(parseGenUiStream(body, { closed: true }))
+  }
+})

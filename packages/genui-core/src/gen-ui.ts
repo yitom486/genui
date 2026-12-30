@@ -772,7 +772,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Card', category: 'layout', signature: 'Card({ title?, description?, eyebrow?, tags?, detail?, defaultOpen?, tone?: "neutral"|"primary"|"success"|"warning"|"danger" })', summary: '可带眉标、标签与默认折叠点击展开的 detail 详情区' },
   { type: 'Tabs', category: 'layout', signature: 'Tabs({ id?, label?, tabs: [{ id, label }] })', summary: 'children 按顺序与 tabs 对应' },
   { type: 'Accordion', category: 'layout', signature: 'Accordion({ items: [{ id?, title, subtitle?, badge?, content?, defaultOpen? }], multiple?: boolean })', summary: '可用 children 按顺序嵌入子组件' },
-  { type: 'Stepper', category: 'layout', signature: 'Stepper({ id?, steps: [{ id?, title, subtitle?, description?, badge? }], defaultStep?: number })', summary: '可用 children 按步切换子组件，支持绑定 state 联动' },
+  { type: 'Stepper', category: 'layout', signature: 'Stepper({ id?, label?, steps: [{ id?, title, subtitle?, description?, badge? }], defaultStep?: number })', summary: '可用 children 按步切换子组件，支持绑定 state 联动' },
   { type: 'Separator', category: 'layout', signature: 'Separator({ label? })' },
   // display
   { type: 'Text', category: 'display', signature: 'Text({ content, variant?: "title"|"subtitle"|"body"|"muted"|"caption" })', summary: '仅用于卡片内 {{expr}} 动态读数、visibleWhen 条件结论或容器内短标签；常规解释段落请写在卡片外 Markdown' },

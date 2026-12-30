@@ -62,21 +62,29 @@ function collectFieldLabels(spec: GenUiSpec): Map<string, string> {
   return labels
 }
 
-class GenUiErrorBoundary extends Component<{ children: ReactNode }, { failed: string | null }> {
-  state = { failed: null as string | null }
-  static getDerivedStateFromError(error: unknown) {
-    return { failed: error instanceof Error ? error.message : '渲染失败' }
+type BoundaryProps = { children: ReactNode, elementType?: string }
+
+class GenUiErrorBoundary extends Component<BoundaryProps, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
   }
-  componentDidCatch() {}
-  render() {
-    if (this.state.failed) {
-      return (
-        <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[11px] text-muted-foreground">
-          该交互界面渲染失败（{this.state.failed.slice(0, 120)}），可重试或改用普通回复。
-        </p>
-      )
+
+  componentDidUpdate(previous: BoundaryProps, previousState: { failed: boolean }) {
+    // New streamed props or a state update may repair the failing renderer.
+    if (previousState.failed && this.state.failed && previous.children !== this.props.children) {
+      this.setState({ failed: false })
     }
-    return this.props.children
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <p role="status" className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-muted-foreground wrap-anywhere">
+        {this.props.elementType ? '组件 ' + this.props.elementType + ' 暂时无法显示。' : '暂时无法渲染交互卡片。'}
+      </p>
+    )
   }
 }
 
@@ -125,7 +133,7 @@ function renderGenUiElement(
     )
   }
 
-  return (
+  const rendered = (
     <Comp
       key={elementId}
       id={elementId}
@@ -135,6 +143,12 @@ function renderGenUiElement(
     >
       {childNodes.length > 0 ? childNodes : undefined}
     </Comp>
+  )
+  if (Comp === DEFAULT_GEN_UI_CATALOG[el.type]) return rendered
+  return (
+    <GenUiErrorBoundary key={elementId} elementType={el.type}>
+      {rendered}
+    </GenUiErrorBoundary>
   )
 }
 
