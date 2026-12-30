@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { LayoutGrid, PanelRightOpen } from 'lucide-react'
 import {
   GEN_UI_MAX_SUBMIT_BYTES,
@@ -181,7 +181,12 @@ function isSelfFramedRootElement(
  * 声明式扁平树 Generative UI 卡片（Track A）：
  * 零 eval、跨模型友好、支持 33 个内置组件 + 14 种零依赖 SVG 图表 + 宿主 `catalog` 扩展槽。
  */
-export function GenUiCard({
+export function GenUiCard(props: GenUiCardProps) {
+  // Local state and in-flight actions belong to one card, even when the host reuses its slot.
+  return <GenUiCardInstance key={props.result.id} {...props} />
+}
+
+function GenUiCardInstance({
   result,
   streaming = false,
   prompting,
@@ -219,15 +224,8 @@ export function GenUiCard({
   const sharedScopeName = result.spec.sharedScope?.trim() || undefined
   const activeScope = sharedScopeName && scopeStore ? scopeStore : null
 
-  const prevResultIdRef = useRef(result.id)
   const prevBaseInitialStateRef = useRef(baseInitialState)
   useEffect(() => {
-    if (prevResultIdRef.current !== result.id) {
-      prevResultIdRef.current = result.id
-      prevBaseInitialStateRef.current = baseInitialState
-      setState(mergedInitialStateRef.current)
-      return
-    }
     const prevBase = prevBaseInitialStateRef.current
     const updatedKeys: Array<[string, unknown]> = []
     for (const [k, v] of Object.entries(baseInitialState)) {
@@ -249,7 +247,7 @@ export function GenUiCard({
         else activeScope.patchScope(sharedScopeName, patch)
       }
     }
-  }, [result.id, baseInitialState, streaming, activeScope, sharedScopeName])
+  }, [baseInitialState, streaming, activeScope, sharedScopeName])
 
   const subscribeSharedScope = useCallback(
     (onStoreChange: () => void) =>
@@ -271,7 +269,7 @@ export function GenUiCard({
     if (Object.keys(mergedInitialStateRef.current).length > 0) {
       activeScope.seedDefaults(sharedScopeName, mergedInitialStateRef.current)
     }
-  }, [activeScope, sharedScopeName, result.id])
+  }, [activeScope, sharedScopeName])
 
   const effectiveState = useMemo<GenUiState>(
     () => (activeScope && sharedScopeName ? { ...state, ...sharedScopeState } : state),
@@ -300,8 +298,11 @@ export function GenUiCard({
   const [callingToolButtonId, setCallingToolButtonId] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
-  useEffect(() => {
+  const mountedRef = useRef(false)
+  useLayoutEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (submittedTimerRef.current !== null) {
         window.clearTimeout(submittedTimerRef.current)
       }
@@ -342,7 +343,7 @@ export function GenUiCard({
   }, [activeScope, sharedScopeName, streaming])
 
   const submit = useCallback(
-    (extraPayload?: Record<string, unknown>, buttonLabel?: string, buttonId?: string) => {
+    async (extraPayload?: Record<string, unknown>, buttonLabel?: string, buttonId?: string) => {
       if (streaming || prompting || submittingRef.current || !onSubmit) return
       const selections = normalizeGenUiSelections({ ...effectiveState, ...extraPayload })
       if (new TextEncoder().encode(JSON.stringify(selections)).length > GEN_UI_MAX_SUBMIT_BYTES) {
@@ -359,22 +360,21 @@ export function GenUiCard({
         window.clearTimeout(submittedTimerRef.current)
         submittedTimerRef.current = null
       }
-      void Promise.resolve(onSubmit({ result, state: effectiveState, fieldLabels, extraPayload, buttonLabel }))
-        .then(() => {
-          setSubmittedButtonId(activeButtonId)
-          submittedTimerRef.current = window.setTimeout(() => {
-            submittedTimerRef.current = null
-            setSubmittedButtonId(null)
-          }, 1800)
-        })
-        .catch(() => {
-          setSubmitError('提交失败，请重试')
-        })
-        .finally(() => {
-          submittingRef.current = false
-          setSubmitting(false)
-          setSubmittingButtonId(null)
-        })
+      try {
+        await onSubmit({ result, state: effectiveState, fieldLabels, extraPayload, buttonLabel })
+        if (!mountedRef.current) return
+        setSubmittedButtonId(activeButtonId)
+        submittedTimerRef.current = window.setTimeout(() => {
+          submittedTimerRef.current = null
+          setSubmittedButtonId(null)
+        }, 1800)
+      } catch {
+        if (mountedRef.current) setSubmitError('提交失败，请重试')
+      } finally {
+        submittingRef.current = false
+        setSubmitting(false)
+        setSubmittingButtonId(null)
+      }
     },
     [effectiveState, fieldLabels, onSubmit, prompting, result, streaming],
   )
@@ -413,6 +413,8 @@ export function GenUiCard({
             result,
           }),
         )
+        // A shared scope outlives this card. Never write a late result into its siblings.
+        if (!mountedRef.current) return { ok: false }
         if (isPlainRecord(res) && typeof res.error === 'string' && res.error.trim()) {
           setSubmitError(res.error.trim())
           return { ok: false }

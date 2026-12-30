@@ -37,4 +37,6 @@ export function WatchTime() {
 | `onCallTool` | 宿主校验 `toolName`、参数和调用权限后执行工具，返回 `{ statePatch }` 更新状态。默认不执行工具。 |
 | `onSubmit` | 接收 `result`、`state`、`fieldLabels` 和可选的 `extraPayload`、`buttonLabel`，宿主决定后续动作。 |
 
+同一张卡片在流式更新和重新渲染时应保持 `cardId` 不变。复用同一位置展示另一张卡片时，请传入新的 `cardId`。切换后，新卡片可以独立提交，已卸载卡片的工具返回值也不会再写入共享状态。宿主已发出的请求仍可能在后台执行。
+
 原有聊天集成继续使用 `@yitom/chat-ui/gen-ui` 或 `@yitom/chat/gen-ui`，保留线程上下文与原提交载荷。单独解析协议可使用 `@yitom/genui-core`。
