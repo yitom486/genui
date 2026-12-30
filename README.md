@@ -28,6 +28,12 @@ bun run demo
 
 打开同一目录的 `report.html` 即可查看第二个离线示例。切换面积图、折线图或柱状图，点选月份即可对照两年的记录。「重播生成过程」会按顺序送入指标、图表选择器、图表和操作提示。数据来自[示例源码](examples/reading-plan/report.tsx)中的两组模拟记录。
 
+### 书架与本周计划
+
+打开 `examples/reading-plan/dist/bookshelf.html`。在「在读」中搜索「自然」，会显示 2 条记录。清空搜索，点击「进度」可按百分比排序。在「本周计划」勾选书目、选择阅读时段并填写笔记。切换标签保留输入，重置或刷新后清空。
+
+[书架源码](examples/reading-plan/bookshelf.tsx)用一张 GenUI 卡片组合表格和表单。所有书目均为模拟数据，交互只在页面内运行。
+
 ## 在 React 中使用
 
 ```bash

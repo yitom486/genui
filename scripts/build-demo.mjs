@@ -6,9 +6,9 @@ const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer
 const css = run('tailwindcss', ['-i', dir + '/preview.css', '--minify'])
 const js = run('bun', ['build', dir + '/main.tsx', '--target=browser', '--format=iife', '--production', '--minify'])
 mkdirSync(dir + '/dist', { recursive: true })
-for (const [file, title] of [['index', '阅读计划'], ['report', '年度阅读报告']]) {
+for (const [file, title] of [['index', '阅读计划'], ['report', '年度阅读报告'], ['bookshelf', '我的书架']]) {
   const output = dir + '/dist/' + file + '.html'
-  const attr = file === 'report' ? ' data-report' : ''
+  const attr = ' data-demo="' + file + '"'
   writeFileSync(output, [
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',

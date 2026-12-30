@@ -770,7 +770,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Stack', category: 'layout', signature: 'Stack({ direction?: "vertical"|"horizontal", gap?: "sm"|"md"|"lg", wrap?: boolean })' },
   { type: 'Grid', category: 'layout', signature: 'Grid({ columns?: 1|2|3|4, gap?: "sm"|"md"|"lg" })' },
   { type: 'Card', category: 'layout', signature: 'Card({ title?, description?, eyebrow?, tags?, detail?, defaultOpen?, tone?: "neutral"|"primary"|"success"|"warning"|"danger" })', summary: '可带眉标、标签与默认折叠点击展开的 detail 详情区' },
-  { type: 'Tabs', category: 'layout', signature: 'Tabs({ id?, tabs: [{ id, label }] })', summary: 'children 按顺序与 tabs 对应' },
+  { type: 'Tabs', category: 'layout', signature: 'Tabs({ id?, label?, tabs: [{ id, label }] })', summary: 'children 按顺序与 tabs 对应' },
   { type: 'Accordion', category: 'layout', signature: 'Accordion({ items: [{ id?, title, subtitle?, badge?, content?, defaultOpen? }], multiple?: boolean })', summary: '可用 children 按顺序嵌入子组件' },
   { type: 'Stepper', category: 'layout', signature: 'Stepper({ id?, steps: [{ id?, title, subtitle?, description?, badge? }], defaultStep?: number })', summary: '可用 children 按步切换子组件，支持绑定 state 联动' },
   { type: 'Separator', category: 'layout', signature: 'Separator({ label? })' },
@@ -786,7 +786,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Compare', category: 'display', signature: 'Compare({ leftLabel?, rightLabel?, columns?: [{ title, badge?, tone?, summary?, points }], items?: [{ aspect, left, right, highlight?, note? }] })', summary: '左右方案/前后异同对照' },
   { type: 'Matrix', category: 'display', signature: 'Matrix({ xAxis?, yAxis?, quadrants?: [{ title, subtitle?, tone?, items }], rows?, columns?, cells? })', summary: '2×2 四象限或二维决策矩阵' },
   // data
-  { type: 'Table', category: 'data', signature: 'Table({ columns: [{ key, label, align?: "left"|"right" }], rows, sortable?: boolean })' },
+  { type: 'Table', category: 'data', signature: 'Table({ caption?, columns: [{ key, label, align?: "left"|"right", format?: "progress" }], rows, search?, sortable?: boolean })', summary: 'rows 支持绑定数组，search 可用 {{query}} 绑定输入框。进度列使用 0–100 的数值或百分比字符串。' },
   { type: 'Chart', category: 'data', signature: 'Chart({ chartType: "bar"|"stackedBar"|"horizontalBar"|"line"|"area"|"pie"|"donut"|"radar"|"scatter"|"heatmap"|"funnel"|"gauge"|"waterfall"|"treemap", title?, data, xKey?, yKey?, sizeKey?, value?, min?, max?, unit?, series?, threshold?, thresholdKey?, thresholdLabel?, height? })' },
   { type: 'Diagram', category: 'data', signature: 'Diagram({ code, title?, caption? })', summary: '原生 Mermaid 图解' },
   { type: 'SvgVisual', category: 'data', signature: 'SvgVisual({ svg, title?, caption?, maxHeight? })', summary: '安全白名单内联矢量图（支持 {{expr}} 0ms 驱动与 var(--foreground/--muted-foreground/--border/--primary/--chart-1..5)，SVG 属性推荐单引号）' },
@@ -798,7 +798,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Segmented', category: 'input', signature: 'Segmented({ id, label?, options: [{ value, label, badge? }], defaultValue? })', summary: '2–6 项横向分段切换器' },
   { type: 'Switch', category: 'input', signature: 'Switch({ id, label, description?, defaultValue?: boolean })' },
   { type: 'Slider', category: 'input', signature: 'Slider({ id, label?, min, max, step?, defaultValue?, unit? })' },
-  { type: 'Input', category: 'input', signature: 'Input({ id, label?, placeholder?, defaultValue?, multiline?: boolean })' },
+  { type: 'Input', category: 'input', signature: 'Input({ id, label?, description?, placeholder?, defaultValue?, multiline?: boolean })' },
   { type: 'Checklist', category: 'input', signature: 'Checklist({ id, label?, showProgress?: boolean, strikethrough?: boolean, items: [{ id, label, checked?, note? }] })' },
   { type: 'Quiz', category: 'input', signature: 'Quiz({ id?, title?, questions: [{ id?, type?: "single"|"multi"|"cloze", prompt, options?, answer, explanation?, hint?, placeholder? }], allowRetry?: boolean })', summary: '端侧 0ms 即时判分与解析练习卡' },
   { type: 'Button', category: 'input', signature: 'Button({ label, action?: "submit"|"copy"|"reset"|"setState"|"callTool", payload?, toolName?, toolArgs?, resultKey?, variant?: "primary"|"secondary"|"outline"|"ghost" })' },
@@ -842,7 +842,7 @@ function formatCatalogSection(entries: readonly GenUiCatalogComponentMeta[]): st
 }
 
 const GEN_UI_EXPRESSION_LINE =
-  '本地 0ms 表达式运行时：在 `computed` 定义表达式（支持 `+ - * / % < <= > >= == != && || ! ?:` 与 `has(arr,v)/count(arr)/sum/min/max/clamp/round/abs/if`），在展示文本/数值/`Table.rows`/`Chart.data`/`Chart.chartType`/`SvgVisual.svg` 中用 `{{expr}}` 插值，在任意元素用 `visibleWhen` 控制条件显隐。'
+  '本地 0ms 表达式运行时：在 `computed` 定义表达式（支持 `+ - * / % < <= > >= == != && || ! ?:` 与 `has(arr,v)/count(arr)/sum/min/max/clamp/round/abs/if`），在展示文本/数值/`Table.rows`/`Table.search`/`Chart.data`/`Chart.chartType`/`SvgVisual.svg` 中用 `{{expr}}` 插值，在任意元素用 `visibleWhen` 控制条件显隐。'
 
 const GEN_UI_SCOPE_LINE =
   '需跨卡联动时，同一回答内的相关卡片使用相同的 sharedScope（1–40 位英文、数字、_ . : -）及状态键。内联示例：`{"meta":{"sharedScope":"watch"}}`。无关卡片省略此字段。'

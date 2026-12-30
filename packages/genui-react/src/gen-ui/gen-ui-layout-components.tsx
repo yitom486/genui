@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '../primitives/button.js'
+import { moveSelection } from './group-navigation.js'
 import { cn } from '../primitives/cn.js'
 import { gapClass, num, rStr, renderGenUiRichText, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
@@ -127,6 +128,7 @@ export function CardComp({ props, children, runtime }: GenUiComponentProps) {
 
 export function TabsComp({ props, childNodes, runtime }: GenUiComponentProps) {
   const fieldId = typeof props.id === 'string' && props.id.trim() ? props.id.trim() : ''
+  const groupId = useId()
   const rawTabs = Array.isArray(props.tabs) ? props.tabs : []
   const tabs = rawTabs.map((item, idx) => {
     if (typeof item === 'string') return { id: String(idx), label: item }
@@ -141,21 +143,25 @@ export function TabsComp({ props, childNodes, runtime }: GenUiComponentProps) {
   if (tabs.length === 0) return <>{childNodes}</>
   return (
     <div className="min-w-0 space-y-2" data-testid="gen-ui-tabs">
-      <div className="flex flex-wrap gap-1 border-b border-border/50 pb-1.5" role="tablist">
+      <div className="flex flex-wrap gap-1 border-b border-border/50 pb-1.5" role="tablist" aria-label={str(props.label) || fieldId || '标签页'}>
         {tabs.map((tab, idx) => {
           const active = idx === safeIdx
           return (
             <button
               key={tab.id}
               type="button"
+              id={groupId + '-tab-' + idx}
               role="tab"
+              tabIndex={active ? 0 : -1}
+              aria-controls={groupId + '-panel'}
+              onKeyDown={moveSelection}
               aria-selected={active}
               onClick={() => {
                 setLocalIdx(idx)
                 if (fieldId) runtime.setField(fieldId, tab.id)
               }}
               className={cn(
-                'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                'min-h-9 max-w-full cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium wrap-anywhere motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
                 active
                   ? 'bg-primary text-primary-foreground shadow-2xs'
                   : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
@@ -166,7 +172,8 @@ export function TabsComp({ props, childNodes, runtime }: GenUiComponentProps) {
           )
         })}
       </div>
-      <div className="min-w-0" role="tabpanel">
+      <div className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-ring" role="tabpanel"
+        id={groupId + '-panel'} tabIndex={0} aria-labelledby={groupId + '-tab-' + safeIdx}>
         {childNodes?.[safeIdx] ?? null}
       </div>
     </div>

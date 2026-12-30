@@ -33,6 +33,10 @@ export function collectInitialGenUiState(spec: GenUiSpec): GenUiState {
             ? String((first as Record<string, unknown>).value)
             : ''
       }
+    } else if (el.type === 'Tabs' && Array.isArray(p.tabs) && p.tabs.length > 0) {
+      const first = p.tabs[0]
+      const key = first && typeof first === 'object' ? first.id : undefined
+      next[id] = typeof key === 'string' || typeof key === 'number' ? String(key) : '0'
     } else if (el.type === 'Slider') {
       const min = typeof p.min === 'number' && Number.isFinite(p.min) ? p.min : 0
       const def = typeof p.defaultValue === 'number' && Number.isFinite(p.defaultValue) ? p.defaultValue : min

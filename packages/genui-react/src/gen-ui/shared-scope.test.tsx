@@ -67,3 +67,29 @@ it('propagates a server patch to siblings without replaying it on a re-render', 
     act(() => root.unmount())
   }
 })
+
+it('composes two selections across cards using the same scope before the next render', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const scope = '{"meta":{"sharedScope":"pick-books"}}\n'
+  const select = scope + '{"type":"Select","props":{"id":"pick","multi":true,"options":["A","B"]}}'
+  const checklist = scope + '{"type":"Checklist","props":{"id":"pick","items":[{"id":"A","label":"A"},{"id":"B","label":"B"}]}}'
+  try {
+    act(() => root.render(
+      <GenUiScopeProvider>
+        <GenUI cardId="select" source={select} bare />
+        <GenUI cardId="checklist" source={checklist} bare />
+      </GenUiScopeProvider>,
+    ))
+    const checks = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    act(() => {
+      host.querySelector('button')!.click()
+      checks[1]!.click()
+    })
+    expect(host.querySelectorAll('[aria-pressed=true]')).toHaveLength(2)
+    expect(Array.from(checks, node => node.checked)).toEqual([true, true])
+  } finally {
+    act(() => root.unmount())
+  }
+})

@@ -7,7 +7,7 @@ export function Brand() {
         <i className="h-4 w-1.5 origin-bottom rotate-[-14deg] rounded-xs bg-finish" />
       </span>
       <span className="text-xl tracking-tight">GenUI</span>
-      <span className="ml-1 hidden font-mono sm:inline text-xs font-normal text-muted-foreground">0.1.3</span>
+      <span className="ml-1 hidden font-mono sm:inline text-xs font-normal text-muted-foreground">0.1.4</span>
     </div>
   )
 }

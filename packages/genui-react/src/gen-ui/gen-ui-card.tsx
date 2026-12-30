@@ -322,6 +322,17 @@ function GenUiCardInstance({
     }
   }, [activeScope, sharedScopeName, streaming])
 
+  const updateField = useCallback((id: string, update: (previous: unknown) => unknown) => {
+    if (streaming) return
+    if (activeScope && sharedScopeName) {
+      const snapshot = activeScope.getSnapshot(sharedScopeName)
+      setField(id, update(Object.hasOwn(snapshot, id) ? snapshot[id] : state[id]))
+      return
+    }
+    dirtyRef.current = true
+    setState(prev => ({ ...prev, [id]: update(prev[id]) }))
+  }, [activeScope, sharedScopeName, setField, state, streaming])
+
   const resetState = useCallback(() => {
     if (streaming) return
     dirtyRef.current = true
@@ -466,6 +477,7 @@ function GenUiCardInstance({
       hasToolCaller: Boolean(onCallTool),
       callingToolButtonId,
       setField,
+      updateField,
       resetState,
       patchState,
       submit,
@@ -486,6 +498,7 @@ function GenUiCardInstance({
       resolvedState,
       result,
       setField,
+      updateField,
       effectiveState,
       streaming,
       submit,

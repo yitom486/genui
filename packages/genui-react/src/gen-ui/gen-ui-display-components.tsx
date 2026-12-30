@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
   ArrowDownRight,
+  ArrowDown,
+  ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
   Check,
@@ -14,6 +16,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { cn } from '../primitives/cn.js'
+import { cellText, progressValue, tableColumns, tableRows, visibleRows, type TableSort } from './table-data.js'
 import { GenUiChart, type GenUiChartSeries } from './gen-ui-chart.js'
 import { resolveGenUiValue } from '@yitom/genui-core/expression'
 import { num, rNum, rStr, renderGenUiRichText, renderInlineFormattedText, str } from './gen-ui-helpers.js'
@@ -250,6 +253,15 @@ export function CalloutComp({ props, children, runtime }: GenUiComponentProps) {
   )
 }
 
+function ProgressTrack({ pct, compact = false }: { pct: number, compact?: boolean }) {
+  return (
+    <div aria-hidden className={cn('w-full overflow-hidden rounded-full bg-muted/70', compact ? 'h-1' : 'h-2')}>
+      <div className={cn('h-full rounded-full bg-primary', !compact && 'motion-safe:transition-[width] motion-safe:duration-300')}
+        style={{ width: pct + '%' }} />
+    </div>
+  )
+}
+
 export function ProgressComp({ props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
   const label = rStr(props.label, scope)
@@ -268,8 +280,8 @@ export function ProgressComp({ props, runtime }: GenUiComponentProps) {
           ) : null}
         </div>
       ) : null}
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted/70">
-        <div className="h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${pct}%` }} />
+      <div role="progressbar" aria-label={label || '进度'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <ProgressTrack pct={pct} />
       </div>
     </div>
   )
@@ -309,99 +321,80 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
 
 export function TableComp({ props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
-  const rawCols = Array.isArray(props.columns) ? props.columns : []
-  const rawRowsInput = Array.isArray(props.rows) ? (props.rows as Array<Record<string, unknown>>) : []
-  const rawRows = useMemo(
-    () =>
-      rawRowsInput.map((row) => {
-        if (!row || typeof row !== 'object') return row
-        let changed = false
-        const out: Record<string, unknown> = { ...row }
-        for (const [k, v] of Object.entries(row)) {
-          if (typeof v === 'string' && v.includes('{{')) {
-            out[k] = resolveGenUiValue(v, scope)
-            changed = true
-          }
-        }
-        return changed ? out : row
-      }),
-    [rawRowsInput, scope],
-  )
-  const columns = useMemo(() => {
-    if (rawCols.length > 0) {
-      return rawCols.map((c) => {
-        if (typeof c === 'string') return { key: c, label: c, align: 'left' as const }
-        const obj = (c ?? {}) as Record<string, unknown>
-        return {
-          key: str(obj.key),
-          label: str(obj.label ?? obj.key),
-          align: obj.align === 'right' ? ('right' as const) : ('left' as const),
-        }
-      })
-    }
-    const first = rawRows[0]
-    return first ? Object.keys(first).map((k) => ({ key: k, label: k, align: 'left' as const })) : []
-  }, [rawCols, rawRows])
-
-  const sortable = props.sortable !== false
-  const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null)
-  const sortedRows = useMemo(() => {
-    if (!sort) return rawRows
-    const copy = [...rawRows]
-    copy.sort((a, b) => {
-      const av = a[sort.key]
-      const bv = b[sort.key]
-      const an = typeof av === 'number' ? av : Number(av)
-      const bn = typeof bv === 'number' ? bv : Number(bv)
-      const cmp = Number.isFinite(an) && Number.isFinite(bn) ? an - bn : str(av).localeCompare(str(bv), 'zh-CN')
-      return sort.dir === 'asc' ? cmp : -cmp
-    })
-    return copy
-  }, [rawRows, sort])
-
+  const captionId = useId()
   const caption = rStr(props.caption, scope)
-  if (columns.length === 0) return null
+  const search = rStr(props.search, scope).trim()
+  const rows = useMemo(() => tableRows(props.rows, scope), [props.rows, scope])
+  const columns = useMemo(() => tableColumns(props.columns, rows), [props.columns, rows])
+  const sortable = props.sortable !== false
+  const [sort, setSort] = useState<TableSort | null>(null)
+  const active = sortable && sort && columns.some(c => c.key === sort.key) ? sort : null
+  const shown = useMemo(() => visibleRows(rows, columns, search, active), [rows, columns, search, active])
+  if (!columns.length && !caption && props.search === undefined) return null
 
   return (
-    <div className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-card/60" data-testid="gen-ui-table">
-      {caption ? <div className="border-b border-border/40 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">{caption}</div> : null}
-      <table className="w-full border-collapse text-left text-[11px]">
-        <thead>
-          <tr className="border-b border-border/50 bg-muted/40">
-            {columns.map((col) => (
-              <th key={col.key} className={cn('px-2.5 py-1.5 font-semibold text-foreground/90', col.align === 'right' ? 'text-right' : 'text-left')}>
-                {sortable ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSort((prev) =>
-                        prev?.key === col.key ? { key: col.key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key: col.key, dir: 'asc' },
-                      )
-                    }
-                    className={cn('inline-flex items-center gap-1 hover:text-primary cursor-pointer', col.align === 'right' ? 'flex-row-reverse' : '')}
-                  >
-                    <span>{col.label}</span>
-                    <ArrowUpDown className="size-2.5 opacity-60" />
-                  </button>
-                ) : (
-                  col.label
-                )}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sortedRows.map((row, ri) => (
-            <tr key={ri} className="border-b border-border/30 last:border-b-0 hover:bg-muted/25">
-              {columns.map((col) => (
-                <td key={col.key} className={cn('px-2.5 py-1.5 text-foreground/85', col.align === 'right' ? 'text-right font-mono' : '')}>
-                  {renderInlineFormattedText(str(row[col.key], '—'))}
-                </td>
-              ))}
+    <div className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card text-xs" data-testid="gen-ui-table">
+      {(caption || props.search !== undefined) && (
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/60 px-3 py-2.5">
+          {caption && <span id={captionId} className="font-semibold text-foreground wrap-anywhere">{caption}</span>}
+          {props.search !== undefined && (
+            <span role="status" className="ml-auto text-muted-foreground tabular-nums">{shown.length} / {rows.length} 条</span>
+          )}
+        </div>
+      )}
+      <div className="overflow-x-auto overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        <table aria-labelledby={caption ? captionId : undefined} className="w-full border-separate border-spacing-0 text-left">
+          <thead>
+            <tr>
+              {columns.map(col => {
+                const dir = active?.key === col.key ? active.dir : null
+                const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown
+                return (
+                  <th key={col.key} scope="col" aria-sort={dir ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
+                    className={cn('border-b border-border/60 bg-muted px-2 font-medium first:sticky first:left-0 @xs:px-2.5 @lg:px-3',
+                      col.right && 'text-right', dir ? 'text-primary' : 'text-muted-foreground', !sortable && 'py-2.5')}>
+                    {sortable ? (
+                      <button type="button"
+                        onClick={() => setSort({ key: col.key, dir: dir === 'asc' ? 'desc' : 'asc' })}
+                        className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1 rounded-sm align-middle hover:text-primary focus-visible:outline-2 focus-visible:outline-ring">
+                        <span className="max-w-40 wrap-anywhere">{col.label}</span>
+                        <Icon aria-hidden className={cn('size-3 shrink-0', !dir && 'opacity-65')} />
+                      </button>
+                    ) : <span className="block max-w-40 wrap-anywhere">{col.label}</span>}
+                  </th>
+                )
+              })}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {shown.map(({ row, index }) => (
+              <tr key={index} className="group/row">
+                {columns.map(col => {
+                  const text = cellText(row, col)
+                  const pct = col.progress ? progressValue(text) : null
+                  return (
+                    <td key={col.key}
+                      className={cn('border-b border-border/50 bg-card px-2 py-2.5 leading-relaxed text-foreground group-last/row:border-b-0 group-hover/row:bg-muted first:sticky first:left-0 @xs:px-2.5 @lg:px-3',
+                        col.right && 'text-right tabular-nums')}>
+                      <div className={cn('min-w-10 wrap-anywhere @xs:min-w-12', col.right ? 'ml-auto max-w-32' : 'max-w-72')}>
+                        {renderInlineFormattedText(text || '—')}
+                        {pct !== null && (
+                          <div data-progress={pct} className={cn('mt-0.5 max-w-20', col.right && 'ml-auto')}>
+                            <ProgressTrack pct={pct} compact />
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!shown.length && (
+        <p className="px-3 py-6 text-center text-muted-foreground">{search && rows.length ? '没有匹配的记录' : '暂无数据'}</p>
+      )}
     </div>
   )
 }

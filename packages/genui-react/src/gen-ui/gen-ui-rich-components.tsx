@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import katex from 'katex'
 import { Check, CheckCircle2, ChevronDown, ChevronRight, RotateCcw, XCircle } from 'lucide-react'
 import { Button } from '../primitives/button.js'
+import { moveSelection } from './group-navigation.js'
 import { cn } from '../primitives/cn.js'
 import { renderGenUiRichText, renderInlineFormattedText, rStr, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
@@ -420,25 +421,28 @@ export function SegmentedComp({ id: elId, props, runtime }: GenUiComponentProps)
 
   const current = str(runtime.state[fieldId], str(props.defaultValue, options[0]!.value))
 
+  const focusIndex = Math.max(0, options.findIndex(opt => opt.value === current))
   return (
-    <div className="min-w-0 space-y-1" data-testid="gen-ui-segmented">
+    <div className="min-w-0 space-y-1.5" data-testid="gen-ui-segmented">
       {label ? <p className="text-[11px] font-medium text-foreground/90">{label}</p> : null}
       <div
         role="radiogroup"
         aria-label={label || fieldId}
         className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-muted/45 p-1"
       >
-        {options.map((opt) => {
+        {options.map((opt, index) => {
           const active = current === opt.value
           return (
             <button
               key={opt.value}
               type="button"
               role="radio"
+              tabIndex={index === focusIndex ? 0 : -1}
+              onKeyDown={moveSelection}
               aria-checked={active}
               onClick={() => runtime.setField(fieldId, opt.value)}
               className={cn(
-                'inline-flex min-h-6.5 cursor-pointer items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                'inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1 rounded-md px-3 py-1 text-xs font-medium wrap-anywhere motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
                 active
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',

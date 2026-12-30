@@ -37,6 +37,15 @@ const catalog = createGenUiCatalog(library, {
 const html = renderToStaticMarkup(createElement(GenUI, { source: head + last, catalog }))
 assert.match(html, /<strong>72\.0 min<\/strong>/)
 
+const table = [
+  { state: { query: 'tea', items: [{ name: 'Tea', pct: 50 }, { name: 'Water', pct: 5 }] } },
+  { type: 'Table', props: { rows: '{{items}}', search: '{{query}}', columns: ['name', { key: 'pct', format: 'progress' }] } },
+].map(row => JSON.stringify(row)).join('\n')
+const filtered = renderToStaticMarkup(createElement(GenUI, { source: table, bare: true }))
+assert.match(filtered, /Tea/)
+assert.match(filtered, /50%/)
+assert.doesNotMatch(filtered, /Water/)
+
 for (const name of ['chat','chat-core','chat-ui','contracts','chat-session']) {
   assert.throws(() => import.meta.resolve('@yitom/' + name), {code: 'ERR_MODULE_NOT_FOUND'})
 }

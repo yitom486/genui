@@ -39,6 +39,8 @@ export interface GenUiRuntimeContext {
   hasToolCaller: boolean
   callingToolButtonId: string | null
   setField: (id: string, value: unknown) => void
+  /** Read the latest pending value when composing several changes in one event. */
+  updateField?: (id: string, update: (previous: unknown) => unknown) => void
   resetState: () => void
   patchState: (patch: Record<string, unknown>) => void
   submit: (payload?: Record<string, unknown>, buttonLabel?: string, buttonId?: string) => void

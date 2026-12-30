@@ -1,38 +1,50 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowUpRight, Check, Copy, Loader2, RotateCcw, Send, Wrench } from 'lucide-react'
 import { Button } from '../primitives/button.js'
+import { moveSelection } from './group-navigation.js'
 import { cn } from '../primitives/cn.js'
 import { num, rStr, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
 
+function toggleChoice(runtime: GenUiComponentProps['runtime'], id: string, value: string) {
+  const update = (previous: unknown) => {
+    const values = Array.isArray(previous) ? previous : []
+    return values.includes(value) ? values.filter(item => item !== value) : [...values, value]
+  }
+  if (runtime.updateField) runtime.updateField(id, update)
+  else runtime.setField(id, update(runtime.state[id]))
+}
+
 export function SwitchComp({ id: elId, props, runtime }: GenUiComponentProps) {
   const fieldId = str(props.id, elId)
   const label = str(props.label, fieldId)
-  const description = str(props.description)
+  const hintId = useId()
+  const description = rStr(props.description, runtime.resolvedState)
   const checked = typeof runtime.state[fieldId] === 'boolean'
     ? (runtime.state[fieldId] as boolean)
     : props.defaultValue === true
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-card/60 px-2.5 py-2">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="text-xs font-medium text-foreground/90">{label}</p>
-        {description ? <p className="mt-0.5 text-[10px] text-muted-foreground">{description}</p> : null}
+        {description ? <p id={hintId} className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p> : null}
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-describedby={description ? hintId : undefined}
         aria-label={label}
         data-testid="gen-ui-switch"
         onClick={() => runtime.setField(fieldId, !checked)}
         className={cn(
-          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
           checked ? 'border-primary bg-primary' : 'border-border bg-muted',
         )}
       >
         <span
           className={cn(
-            'pointer-events-none block size-3.5 rounded-full bg-background shadow-xs transition-transform',
+            'pointer-events-none block size-3.5 rounded-full bg-background shadow-xs motion-safe:transition-transform',
             checked ? 'translate-x-4' : 'translate-x-0.5',
           )}
         />
@@ -54,10 +66,10 @@ export function SelectComp({ id: elId, props, runtime }: GenUiComponentProps) {
   const cur = runtime.state[fieldId]
   const isActive = (v: string) => (multi ? (Array.isArray(cur) ? cur.includes(v) : false) : cur === v)
 
+  const focusIndex = multi ? -1 : Math.max(0, options.findIndex(opt => isActive(opt.value)))
   const toggle = (v: string) => {
     if (multi) {
-      const list = Array.isArray(cur) ? (cur as string[]) : []
-      runtime.setField(fieldId, list.includes(v) ? list.filter((item) => item !== v) : [...list, v])
+      toggleChoice(runtime, fieldId, v)
     } else {
       runtime.setField(fieldId, v)
     }
@@ -65,9 +77,9 @@ export function SelectComp({ id: elId, props, runtime }: GenUiComponentProps) {
 
   return (
     <div className="min-w-0 space-y-1.5" role={multi ? 'group' : 'radiogroup'} aria-label={label || fieldId}>
-      {label ? <p className="text-[11px] font-medium text-foreground/90">{label}</p> : null}
+      {label ? <p className="text-xs font-medium text-foreground/90 wrap-anywhere">{label}</p> : null}
       <div className="flex flex-wrap gap-1.5">
-        {options.map((opt) => {
+        {options.map((opt, index) => {
           const active = isActive(opt.value)
           return (
             <button
@@ -76,10 +88,12 @@ export function SelectComp({ id: elId, props, runtime }: GenUiComponentProps) {
               role={multi ? undefined : 'radio'}
               aria-checked={multi ? undefined : active}
               aria-pressed={multi ? active : undefined}
+              tabIndex={multi || index === focusIndex ? 0 : -1}
+              onKeyDown={multi ? undefined : moveSelection}
               title={opt.description ?? opt.label}
               onClick={() => toggle(opt.value)}
               className={cn(
-                'inline-flex min-h-7 max-w-full cursor-pointer items-center truncate rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-all active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                'inline-flex min-h-8 max-w-full cursor-pointer items-center rounded-2xl border px-3 py-1 text-xs font-medium wrap-anywhere motion-safe:transition-colors active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
                 active
                   ? 'border-primary/60 bg-primary/12 text-primary'
                   : 'border-border/60 bg-background/80 text-muted-foreground hover:border-border hover:text-foreground',
@@ -126,31 +140,28 @@ export function SliderComp({ id: elId, props, runtime }: GenUiComponentProps) {
 export function InputComp({ id: elId, props, runtime }: GenUiComponentProps) {
   const fieldId = str(props.id, elId)
   const label = str(props.label)
+  const inputId = useId()
+  const description = rStr(props.description, runtime.resolvedState)
   const placeholder = str(props.placeholder)
   const multiline = props.multiline === true
   const val = str(runtime.state[fieldId], str(props.defaultValue))
-  const baseCls =
-    'w-full rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary'
+  const attributes = {
+    id: inputId,
+    'aria-label': label ? undefined : placeholder || fieldId,
+    'aria-describedby': description ? inputId + '-hint' : undefined,
+    value: val,
+    placeholder,
+    className: 'block w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring/20 motion-safe:transition-colors',
+  }
   return (
-    <div className="min-w-0 space-y-1">
-      {label ? <label className="block text-[11px] font-medium text-foreground/90">{label}</label> : null}
+    <div className="min-w-0 space-y-1.5 wrap-anywhere">
+      {label && <label htmlFor={inputId} className="block text-xs font-medium text-foreground">{label}</label>}
       {multiline ? (
-        <textarea
-          rows={3}
-          value={val}
-          placeholder={placeholder}
-          onChange={(e) => runtime.setField(fieldId, e.target.value)}
-          className={baseCls}
-        />
+        <textarea {...attributes} rows={3} onChange={e => runtime.setField(fieldId, e.target.value)} />
       ) : (
-        <input
-          type="text"
-          value={val}
-          placeholder={placeholder}
-          onChange={(e) => runtime.setField(fieldId, e.target.value)}
-          className={baseCls}
-        />
+        <input {...attributes} type="text" onChange={e => runtime.setField(fieldId, e.target.value)} />
       )}
+      {description && <p id={inputId + '-hint'} className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
     </div>
   )
 }
@@ -165,10 +176,7 @@ export function ChecklistComp({ id: elId, props, runtime }: GenUiComponentProps)
     return { id: str(row.id ?? row.label, String(idx)), label: str(row.label), note: str(row.note) }
   })
   const checked = Array.isArray(runtime.state[fieldId]) ? (runtime.state[fieldId] as string[]) : []
-  const toggle = (itemId: string) => {
-    const next = checked.includes(itemId) ? checked.filter((x) => x !== itemId) : [...checked, itemId]
-    runtime.setField(fieldId, next)
-  }
+  const toggle = (itemId: string) => toggleChoice(runtime, fieldId, itemId)
   const useStrike = props.strikethrough === true
   const showProgress =
     props.showProgress === false
@@ -190,6 +198,7 @@ export function ChecklistComp({ id: elId, props, runtime }: GenUiComponentProps)
             <div
               className="h-1 w-full overflow-hidden rounded-full bg-muted"
               role="progressbar"
+              aria-label={label ? label + '进度' : '清单进度'}
               aria-valuenow={checkedCount}
               aria-valuemin={0}
               aria-valuemax={items.length}
@@ -233,7 +242,7 @@ export function ChecklistComp({ id: elId, props, runtime }: GenUiComponentProps)
                 >
                   {item.label}
                 </span>
-                {item.note ? <span className="block text-[10px] text-muted-foreground">{item.note}</span> : null}
+                {item.note ? <span className="mt-0.5 block text-xs text-muted-foreground wrap-anywhere">{item.note}</span> : null}
               </span>
             </label>
           )
@@ -454,7 +463,7 @@ export function ActionChipsComp({ id, props, runtime }: GenUiComponentProps) {
                 runtime.submit({ prompt: item.prompt }, item.label, chipId)
               }}
               className={cn(
-                'inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11.5px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                'inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11.5px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50',
                 active
                   ? 'border-primary/50 bg-primary/10 text-primary'
                   : item.tone === 'primary'

@@ -93,3 +93,17 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 柱状图、折线图和面积图默认显示末项。悬停可以预览，点按可保留选中的读数。用 Tab 聚焦图表后，方向键逐项移动，Home 和 End 跳到首尾，Esc 恢复末项。空值与非数值会留空，零值正常绘制。窄屏会省略部分横轴刻度，读数区始终显示所选项的完整标签。
 
 这些图表使用宿主的 `--chart-1` 至 `--chart-5` 颜色变量。浏览器按容器宽度调整刻度，在服务端或没有 `ResizeObserver` 时按 360 像素的默认宽度布局。
+
+## 搜索与排序
+
+从 `0.1.4` 开始，`Table.search` 可以绑定输入框，`Table.rows` 可以绑定状态中的对象数组。示例中的进度列接受 0 到 100 的数字或百分比字符串。
+
+```jsonl
+{"state":{"books":[{"title":"回到天文台","progress":"9%"},{"title":"湖畔的气象站","progress":85}]}}
+{"type":"Input","props":{"id":"query","label":"查找书目","description":"清空输入后显示全部书目"}}
+{"type":"Table","props":{"caption":"在读","search":"{{query}}","rows":"{{books}}","columns":[{"key":"title","label":"书名"},{"key":"progress","label":"进度","align":"right","format":"progress"}]}}
+```
+
+- 搜索只匹配显示列，忽略大小写及全半角差异。显式声明 `columns` 可限制显示字段。绑定的数组按数据处理，单元格里的 `{{...}}` 不会再次求值。
+- 点击表头可切换升序、降序。数字、千分位与百分比按数值排列，空值在两种顺序中都排在最后。设置 `sortable: false` 可关闭排序。
+- 用 Tab 进入单选组或标签栏，左右方向键切换，Home 和 End 跳至首尾。单选组也支持上下键，多选项仍可以逐个聚焦。带 `id` 的标签栏初始值取第一项的标识，显式提供的状态优先。
