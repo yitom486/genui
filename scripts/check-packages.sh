@@ -62,6 +62,17 @@ assert.match(linkedHtml, /aria-valuenow="1"/)
 assert.match(linkedHtml, /Included/)
 assert.doesNotMatch(linkedHtml, /Excluded/)
 
+const dashboard = JSON.stringify({
+  type: 'Grid', props: { columns: 3, spans: [2, 1] }, children: [
+    { type: 'Tabs', props: { tabs: [{ label: 'History', content: { type: 'Text', props: { content: 'Monthly series' } } }] } },
+    { type: 'Metric', props: { label: 'Sum', value: 9, sparkline: [2, 5, 9] } },
+  ],
+})
+const rendered = renderToStaticMarkup(createElement(GenUI, { source: dashboard, bare: true }))
+assert.match(rendered, /data-gen-ui-span="2"/)
+assert.match(rendered, /Monthly series/)
+assert.match(rendered, /<polyline /)
+
 for (const name of ['chat','chat-core','chat-ui','contracts','chat-session']) {
   assert.throws(() => import.meta.resolve('@yitom/' + name), {code: 'ERR_MODULE_NOT_FOUND'})
 }

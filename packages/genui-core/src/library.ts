@@ -134,7 +134,7 @@ export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): 
           }
         })
         if (builtins.has(element.type)) {
-          issues.push(...validateBuiltin(element, path + '.props', resolvedState))
+          issues.push(...validateBuiltin(element, path, resolvedState))
           continue
         }
         if (!Object.hasOwn(definitions, element.type)) {

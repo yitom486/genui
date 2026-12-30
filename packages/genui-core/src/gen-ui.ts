@@ -8,6 +8,8 @@
  * 3. 与领域业务零绑定；内置 catalog 元数据同时驱动纯声明式工具描述与内联流式提示。
  */
 
+import { expandPanels, withoutChildren } from './panel-content.js'
+
 export const GEN_UI_MAX_BYTES = 64 * 1024
 export const GEN_UI_MAX_ELEMENTS = 250
 export const GEN_UI_MAX_DEPTH = 14
@@ -321,9 +323,13 @@ export function normalizeGenUiElementProps(
     }
   } else if (type === 'Tabs') {
     if (Array.isArray(next.tabs)) {
-      next.tabs = next.tabs.map((tab, idx) =>
-        typeof tab === 'string' ? { id: String(idx), label: tab } : tab,
-      )
+      next.tabs = next.tabs.map((tab, idx) => {
+        if (typeof tab === 'string') return { id: String(idx), label: tab }
+        if (isPlainGenUiObject(tab) && tab.label === undefined && typeof tab.title === 'string') {
+          return { ...tab, label: tab.title }
+        }
+        return tab
+      })
     }
   } else if (type === 'Table') {
     if (next.rows === undefined && (Array.isArray(next.data) || typeof next.data === 'string')) {
@@ -436,7 +442,11 @@ export function flattenGenUiElementIntoMap(
     }
   }
 
-  const sanitizedProps = sanitizeGenUiRecord(rawEl.props)
+  const expanded = expandPanels(rawEl, field => warnings.push({
+    path: elementPath + '.props.' + field, message: '无法识别面板内容',
+    hint: '请提供文本、带有 type 的组件，或由两者组成的数组',
+  }))
+  const sanitizedProps = sanitizeGenUiRecord(expanded.props)
   const props = normalizeGenUiElementProps(type, sanitizedProps, elementPath, warnings)
   const visibleWhen =
     typeof rawEl.visibleWhen === 'string' && rawEl.visibleWhen.trim()
@@ -444,10 +454,10 @@ export function flattenGenUiElementIntoMap(
       : undefined
 
   const rawChildrenInput =
-    Array.isArray(rawEl.children)
-      ? rawEl.children
-      : isPlainGenUiObject(rawEl.children) && typeof rawEl.children.type === 'string'
-        ? [rawEl.children]
+    Array.isArray(expanded.children)
+      ? expanded.children
+      : isPlainGenUiObject(expanded.children) && typeof expanded.children.type === 'string'
+        ? [expanded.children]
         : undefined
 
   let children: string[] | undefined
@@ -706,16 +716,6 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
     }
   }
 
-  const nextElements: Record<string, unknown> = {}
-  for (const [id, el] of Object.entries(base.elements)) {
-    nextElements[id] = {
-      type: el.type,
-      ...(el.props ? { props: { ...el.props } } : {}),
-      ...(el.children ? { children: [...el.children] } : {}),
-      ...(el.visibleWhen ? { visibleWhen: el.visibleWhen } : {}),
-    }
-  }
-
   const removedSet = new Set<string>()
   if (Array.isArray(rawPatch.removeElements)) {
     for (const rawId of rawPatch.removeElements) {
@@ -723,21 +723,12 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
       const id = rawId.trim()
       if (!isValidGenUiId(id)) continue
       removedSet.add(id)
-      delete nextElements[id]
     }
   }
 
-  if (removedSet.size > 0) {
-    for (const [id, rawEl] of Object.entries(nextElements)) {
-      if (!isPlainGenUiObject(rawEl) || !Array.isArray(rawEl.children)) continue
-      const filtered = rawEl.children.filter(
-        (c) => typeof c !== 'string' || !removedSet.has(c.trim()),
-      )
-      nextElements[id] = {
-        ...rawEl,
-        children: filtered,
-      }
-    }
+  const nextElements: Record<string, unknown> = {}
+  for (const [id, element] of Object.entries(base.elements)) {
+    if (!removedSet.has(id)) nextElements[id] = removedSet.size ? withoutChildren(element, removedSet) : element
   }
 
   if (isPlainGenUiObject(rawPatch.upsertElements)) {
@@ -786,18 +777,18 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
 export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] = [
   // layout
   { type: 'Stack', category: 'layout', signature: 'Stack({ direction?: "vertical"|"horizontal", gap?: "sm"|"md"|"lg", wrap?: boolean })' },
-  { type: 'Grid', category: 'layout', signature: 'Grid({ columns?: 1|2|3|4, gap?: "sm"|"md"|"lg" })' },
+  { type: 'Grid', category: 'layout', signature: 'Grid({ columns?: 1|2|3|4, spans?: number[], gap?: "sm"|"md"|"lg" })' },
   { type: 'Card', category: 'layout', signature: 'Card({ title?, description?, eyebrow?, tags?, detail?, defaultOpen?, tone?: "neutral"|"primary"|"success"|"warning"|"danger" })', summary: '可带眉标、标签与默认折叠点击展开的 detail 详情区' },
-  { type: 'Tabs', category: 'layout', signature: 'Tabs({ id?, label?, tabs: [{ id, label }] })', summary: 'children 按顺序与 tabs 对应' },
+  { type: 'Tabs', category: 'layout', signature: 'Tabs({ id?, label?, tabs: [{ id, label, content? }] })', summary: 'children 按顺序与 tabs 对应' },
   { type: 'Accordion', category: 'layout', signature: 'Accordion({ items: [{ id?, title, subtitle?, badge?, content?, defaultOpen? }], multiple?: boolean })', summary: '可用 children 按顺序嵌入子组件' },
-  { type: 'Stepper', category: 'layout', signature: 'Stepper({ id?, label?, steps: [{ id?, title, subtitle?, description?, badge? }], defaultStep?: number })', summary: '可用 children 按步切换子组件，支持绑定 state 联动' },
+  { type: 'Stepper', category: 'layout', signature: 'Stepper({ id?, label?, steps: [{ id?, title, subtitle?, description?, badge?, content? }], defaultStep?: number })', summary: '可用 children 按步切换子组件，支持绑定 state 联动' },
   { type: 'Separator', category: 'layout', signature: 'Separator({ label? })' },
   // display
   { type: 'Text', category: 'display', signature: 'Text({ content, variant?: "title"|"subtitle"|"body"|"muted"|"caption" })', summary: '仅用于卡片内 {{expr}} 动态读数、visibleWhen 条件结论或容器内短标签；常规解释段落请写在卡片外 Markdown' },
   { type: 'Badge', category: 'display', signature: 'Badge({ label, tone?: "neutral"|"primary"|"success"|"warning"|"danger" })' },
   { type: 'Callout', category: 'display', signature: 'Callout({ title?, content, tone?: "info"|"success"|"warning"|"danger" })' },
   { type: 'Progress', category: 'display', signature: 'Progress({ label?, value, valueFrom?, max?: 100 })' },
-  { type: 'Metric', category: 'display', signature: 'Metric({ label, value, valueFrom?, delta?, trend?: "up"|"down"|"neutral", hint? })' },
+  { type: 'Metric', category: 'display', signature: 'Metric({ label, value, valueFrom?, sparkline?: number[], delta?, trend?: "up"|"down"|"neutral", hint? })' },
   { type: 'KeyValue', category: 'display', signature: 'KeyValue({ items: [{ key, label?, value, hint?, tone? }], columns?: 1|2|3 })' },
   { type: 'FlipCard', category: 'display', signature: 'FlipCard({ cards?: [{ id?, front, back, tag?, hint? }], front?, back?, tag?, hint?, columns?: 1|2|3 })' },
   { type: 'Math', category: 'display', signature: 'Math({ content, display?: boolean, label?, caption? })', summary: 'KaTeX 公式，支持 {{expr}} 动态参数联动' },
@@ -805,7 +796,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Matrix', category: 'display', signature: 'Matrix({ xAxis?, yAxis?, quadrants?: [{ title, subtitle?, tone?, items }], rows?, columns?, cells? })', summary: '2×2 四象限或二维决策矩阵' },
   // data
   { type: 'Table', category: 'data', signature: 'Table({ caption?, columns: [{ key, label, align?: "left"|"right", format?: "progress" }], rows, search?, filter?: object, pageSize?: number, sortable?: boolean })', summary: 'rows 支持绑定数组，search 可用 {{query}} 绑定输入框。长表可设置正整数 pageSize，在搜索和排序后分页。进度列使用 0–100 的数值或百分比字符串。' },
-  { type: 'Chart', category: 'data', signature: 'Chart({ chartType: "bar"|"stackedBar"|"horizontalBar"|"line"|"area"|"pie"|"donut"|"radar"|"scatter"|"heatmap"|"funnel"|"gauge"|"waterfall"|"treemap", title?, data, xKey?, yKey?, sizeKey?, value?, min?, max?, unit?, series?, threshold?, thresholdKey?, thresholdLabel?, selectionKey?: string, height? })' },
+  { type: 'Chart', category: 'data', signature: 'Chart({ chartType: "bar"|"stackedBar"|"horizontalBar"|"line"|"area"|"pie"|"donut"|"radar"|"scatter"|"heatmap"|"funnel"|"gauge"|"waterfall"|"treemap", title?, data, xKey?, yKey?, sizeKey?, value?, min?, max?, unit?, series?, threshold?, thresholdKey?, thresholdLabel?, selectionKey?: string, height?, compactHeight? })' },
   { type: 'Diagram', category: 'data', signature: 'Diagram({ code, title?, caption? })', summary: '原生 Mermaid 图解' },
   { type: 'SvgVisual', category: 'data', signature: 'SvgVisual({ svg, title?, caption?, maxHeight? })', summary: '安全白名单内联矢量图（支持 {{expr}} 0ms 驱动与 var(--foreground/--muted-foreground/--border/--primary/--chart-1..5)，SVG 属性推荐单引号）' },
   { type: 'Timeline', category: 'data', signature: 'Timeline({ items: [{ title, time?, subtitle?, description?, status?: "done"|"active"|"pending" }] })' },
@@ -862,6 +853,9 @@ function formatCatalogSection(entries: readonly GenUiCatalogComponentMeta[]): st
 const GEN_UI_EXPRESSION_LINE =
   '本地 0ms 表达式运行时：在 `computed` 定义表达式（支持 `+ - * / % < <= > >= == != && || ! ?:` 与 `has(arr,v)/count(arr)/sum/min/max/clamp/round/abs/if`），在展示文本/数值/`Table.rows`/`Table.search`/`Table.pageSize`/`Chart.data`/`Chart.chartType`/`SvgVisual.svg` 中用 `{{expr}}` 插值，在任意元素用 `visibleWhen` 控制条件显隐。'
 
+const GEN_UI_LAYOUT_LINE =
+  'Grid 的 spans 按子项指定列宽，如 columns=3、spans=[2,1]。Metric.sparkline 使用按时间排列的数值数组。Tabs、Accordion、Stepper 可将组件或组件数组写入各项 content，或用外层 children 按顺序对应，二选一。'
+
 const GEN_UI_FILTER_LINE =
   '图表联动表格时，可给 Chart 设置 xKey="quarter" 和 selectionKey="chosenQuarter"，给 Table 设置 filter={"quarter":"{{chosenQuarter}}"}。按可见列的原始值和类型精确匹配，清空选择恢复全部。selectionKey 使用独立的状态变量名。'
 
@@ -886,6 +880,7 @@ export function buildGenUiToolDescription(
     '参数契约：`{ title, summary?, root, elements, state?, computed?, sharedScope?, submitLabel?, targetId? }`；每个 element 为 `{ type, props?, children?, visibleWhen? }`，`children` 为子元素 ID 数组（支持嵌套对象自动拍平与常见属性别名归一化）。',
     GEN_UI_EXPRESSION_LINE,
     GEN_UI_STATE_TYPE_LINE,
+    GEN_UI_LAYOUT_LINE,
     GEN_UI_FILTER_LINE,
     GEN_UI_SCOPE_LINE,
     `可用组件目录（共 ${entries.length} 种）：`,
@@ -912,6 +907,7 @@ export function buildGenUiInlinePrompt(
     '- 黄金范例 2（安全内联矢量图 + 0ms 滑块联动，SVG 属性用单引号）：\n  `{"state":{"pct":60},"computed":{"w":"pct * 2"}}`\n  `{"type":"Slider","props":{"id":"pct","label":"占比","min":10,"max":100,"unit":"%"}}`\n  `{"type":"SvgVisual","props":{"svg":"<svg viewBox=\'0 0 220 36\'><rect x=\'0\' y=\'8\' width=\'{{w}}\' height=\'20\' rx=\'6\' fill=\'var(--chart-1)\'/><text x=\'8\' y=\'22\' fill=\'var(--primary-foreground)\' font-size=\'11\'>{{pct}}%</text></svg>"}}`',
     GEN_UI_EXPRESSION_LINE,
     GEN_UI_STATE_TYPE_LINE,
+    GEN_UI_LAYOUT_LINE,
     GEN_UI_FILTER_LINE,
     GEN_UI_SCOPE_LINE,
     `可用组件目录（共 ${entries.length} 种）：`,

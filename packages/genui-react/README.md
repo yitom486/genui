@@ -143,6 +143,18 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 - 改变关键词、排序或每页条数时回到第一页。数据减少使当前页超出范围时，自动显示新的最后一页。切换标签后，卡片按表格元素 ID 恢复排序和页码。这两个值只在当前卡片内保存，不会写进表单或共享状态。重置卡片会清空它们。
 - 用 Tab 进入单选组或标签栏，左右方向键切换，Home 和 End 跳至首尾。单选组也支持上下键，多选项仍可以逐个聚焦。带 `id` 的标签栏初始值取第一项的标识，显式提供的状态优先。
 
+## 组合布局与趋势线（0.1.6）
+
+```jsonl
+{"type":"Grid","props":{"columns":3,"spans":[2,1],"gap":"lg"},"children":[{"type":"Chart","props":{"chartType":"line","title":"每周阅读量","height":260,"compactHeight":180,"data":[{"week":"第一周","pages":120},{"week":"第二周","pages":165},{"week":"第三周","pages":135}]}},{"type":"Metric","props":{"label":"累计阅读","value":"420 页","sparkline":[120,285,420]}}]}
+{"type":"Tabs","props":{"tabs":[{"id":"summary","label":"概览","content":"本月累计阅读 420 页"},{"id":"details","label":"明细","content":[{"type":"Text","props":{"content":"第二周读得最多"}},{"type":"Progress","props":{"label":"阅读目标","value":420,"max":600}}]}]}}
+```
+
+- `Grid.spans` 按子项顺序指定所占列数。对 2、3、4 列网格，容器分别达到 36、48、64 rem 时启用指定列宽，较窄时按单列显示。无效或省略的单项占 1 列。省略整个数组时沿用原有自动布局。隐藏项不会改变后续子项的列宽。
+- `Metric.sparkline` 接受数值数组，也可以用 `"{{history}}"` 绑定状态数组。仅展示最近 64 项。空值断开趋势线，少于两个有效数值时仅显示指标。辅助技术可读取趋势线的首末值、最小值和最大值。
+- `Chart.compactHeight` 在柱状图、折线图和面积图的绘图区宽度小于 480 像素时生效，高度限制在 150 到 360 像素之间。省略时沿用 `height`。无 `ResizeObserver` 时按默认宽度 360 像素布局。
+- `Tabs`、`Accordion` 和 `Stepper` 可直接在各项的 `content` 中填写文本、组件或组件数组。也可继续使用外层 `children`，两者同时声明时优先采用外层子组件。用稳定的 `id` 可以在重新排列标签时保留当前选项。
+
 ## 在一张卡片中组合组件
 
 流式接收期间，`Grid` 和 `Stack` 会为 `children` 中已经声明但尚未到达的子项预留位置。每个容器最多保留 12 个空位，流结束后移除未填充的空位。\n\n网格按自身宽度排列。嵌入图表、表格或另一个容器时，窄屏会优先单列显示。`Stepper` 和 `Tabs` 都可以用左右方向键、Home 和 End 切换。需要在更新时调整 `Accordion.items` 的顺序时，请为每一项提供稳定且唯一的 `id`，并同步调整对应的 `children` 顺序。

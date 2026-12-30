@@ -19,6 +19,7 @@ import { Button } from '../primitives/button.js'
 import { useTableView } from './table-view.js'
 import { cn } from '../primitives/cn.js'
 import { cellText, progressValue, tableColumns, tableFilter, visibleRows } from './table-data.js'
+import { MetricTrend } from './metric-trend.js'
 import { GenUiChart, type GenUiChartSeries } from './gen-ui-chart.js'
 import { chartSelectionKey } from '@yitom/genui-core'
 import { resolveGenUiValue } from '@yitom/genui-core/expression'
@@ -305,10 +306,13 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
       : trend === 'down'
         ? 'text-destructive'
         : 'text-muted-foreground'
-  return (
-    <div className="min-w-0 rounded-xl border border-border/70 bg-card p-3 wrap-anywhere @lg:p-4" data-testid="gen-ui-metric">
+  const raw = resolveGenUiValue(props.sparkline, scope)
+  const series = Array.isArray(raw) ? raw.slice(-64).map(v => typeof v === 'number' && Number.isFinite(v) ? v : null) : []
+  const hasTrend = series.filter(v => v !== null).length >= 2
+  const text = (
+    <>
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 tabular-nums">
+      <div className={cn('mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums', !hasTrend && 'justify-between')}>
         <span className="min-w-0 text-lg leading-tight @lg:text-xl font-semibold tracking-tight text-foreground">{value}</span>
         {delta ? (
           <span className={cn('inline-flex min-w-0 items-center gap-0.5 text-[11px] font-medium', trendCls)}>
@@ -318,6 +322,18 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
         ) : null}
       </div>
       {hint ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
+    </>
+  )
+  return (
+    <div className="min-w-0 rounded-xl border border-border/70 bg-card p-3 wrap-anywhere @lg:p-4" data-testid="gen-ui-metric">
+      {hasTrend ? (
+        <div className="@container">
+          <div className="grid grid-cols-1 items-center gap-2 @min-[14rem]:grid-cols-[minmax(0,1fr)_35%]">
+            <div className="min-w-0">{text}</div>
+            <MetricTrend label={label} series={series} />
+          </div>
+        </div>
+      ) : text}
     </div>
   )
 }
@@ -481,6 +497,7 @@ export function ChartComp({ props, runtime }: GenUiComponentProps) {
       threshold={threshold}
       thresholdLabel={thresholdLabel}
       height={typeof props.height === 'number' ? props.height : undefined}
+      compactHeight={typeof props.compactHeight === 'number' ? props.compactHeight : undefined}
     />
   )
 }

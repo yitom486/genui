@@ -26,7 +26,7 @@ bun run demo
 
 ### 年度阅读报告
 
-打开同一目录的 `report.html` 即可查看第二个离线示例。切换面积图、折线图、柱状图、热力图或雷达图，点选月份即可对照两年的记录。下方环形图可按季度筛选月度明细。切换年份时保留所选季度，再次点选或按 Esc 查看全年。联动使用 [`Chart.selectionKey` 和 `Table.filter`](packages/genui-react/README.md#用图表筛选明细)。「重播生成过程」会按顺序送入指标、图表选择器、图表和操作提示。数据来自[示例源码](examples/reading-plan/report.tsx)中的两组模拟记录。
+打开同一目录的 `report.html` 即可查看第二个离线示例。两张指标卡用趋势线显示累计阅读量与达标进度。宽屏按 2 比 1 并排显示月度走势图和季度环形图，窄屏自动堆叠。切换面积图、折线图、柱状图、热力图或雷达图，点选月份即可对照两年的记录。选择环形图的一个季度后，可在「月度明细」和「季度汇总」间切换。切换年份时保留所选季度，再次点选或按 Esc 查看全年。联动使用 [`Chart.selectionKey` 和 `Table.filter`](packages/genui-react/README.md#用图表筛选明细)。「重播生成过程」会按顺序送入指标、图表选择器、图表和操作提示。数据来自[示例源码](examples/reading-plan/report.tsx)中的两组模拟记录。
 
 ### 书架与本周计划
 

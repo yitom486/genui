@@ -107,3 +107,86 @@ it('does not reserve hidden components or create an unbounded list of placeholde
   expect(node.textContent).not.toContain('隐藏')
   expect(node.querySelectorAll('[data-gen-ui-pending]')).toHaveLength(12)
 })
+
+it('maps explicit spans to declared children when earlier cells are hidden or pending', () => {
+  const source = [
+    '{"id":"root","type":"Grid","props":{"columns":3,"spans":[1,2,3]},"children":["a","b","c"]}',
+    '{"id":"a","type":"Metric","visibleWhen":"false"}',
+    '{"id":"c","type":"Text","props":{"content":"末行"}}', '',
+  ].join('\n')
+  act(() => root.render(<GenUI bare source={source} streaming />))
+  const spans = () => Array.from(node.querySelectorAll('[data-gen-ui-span]'), n => n.getAttribute('data-gen-ui-span'))
+  expect(spans()).toEqual(['2', '3'])
+  act(() => root.render(<GenUI bare source={source + '{"id":"b","type":"Metric","props":{"value":25}}'} />))
+  expect(spans()).toEqual(['2', '3'])
+  expect(node.querySelector('[data-gen-ui-span="2"]')!.textContent).toContain('25')
+})
+
+it('preserves the selected tab by id across reorder and renders nested content arrays', () => {
+  const render = (order: string[]) => {
+    const tabs = order.map(id => ({ id, title: id, content: [
+      { type: 'Text', props: { content: '正文' + id } }, { type: 'Metric', props: { value: 0 } },
+    ] }))
+    act(() => root.render(<GenUI bare source={JSON.stringify({ type: 'Tabs', props: { tabs } })} />))
+  }
+  render(['a','b'])
+  act(() => node.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click())
+  render(['b','a'])
+  expect(node.querySelector('[aria-selected=true]')?.textContent).toBe('b')
+  expect(node.querySelector('[role=tabpanel]')?.textContent).toContain('正文b0')
+})
+
+it('draws a bounded, labelled metric trend with gaps and keeps bound data literal', () => {
+  const render = (history: unknown[]) => {
+    const source = JSON.stringify({ state: { history, value: 88 }, type: 'Metric',
+      props: { label: '本周', value: 18, sparkline: '{{history}}' } })
+    act(() => root.render(<GenUI bare source={source} />))
+  }
+  render([0, 5, '{{value}}', 2, 18])
+  const plot = () => node.querySelector('svg[role=img]')
+  expect(plot()?.getAttribute('aria-label')).toContain('本周')
+  expect(plot()?.getAttribute('aria-label')).toContain('18')
+  expect(plot()?.querySelectorAll('polyline')).toHaveLength(2)
+  render([1, null])
+  expect(plot()).toBeNull()
+  render([1e308, -1e308, 0, 1e308])
+  expect(plot()?.outerHTML).not.toMatch(/NaN|Infinity/)
+  render(Array(130).fill(7))
+  expect(plot()?.querySelector('polyline')?.getAttribute('points')?.split(' ')).toHaveLength(64)
+})
+
+it('keeps input state inside a nested accordion when stepping between inline panels', () => {
+  const source = JSON.stringify({ type: 'Stepper', props: { steps: [
+    { title: '设置', content: { type: 'Accordion', props: { items: [
+      { id: 'a', title: '说明', content: '默认关闭' },
+      { id: 'b', title: '偏好', defaultOpen: true, content: [
+        '周末安排', { type: 'Switch', props: { id: 'enabled', label: '开启' } },
+      ] },
+    ] } } },
+    { title: '预览', content: { type: 'Text', props: { content: "{{enabled ? '周末阅读' : '周末休息'}}" } } },
+  ] } })
+  act(() => root.render(<GenUI bare source={source} />))
+  expect(node.textContent).toContain('周末安排')
+  act(() => node.querySelector<HTMLButtonElement>('[role=switch]')!.click())
+  act(() => node.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click())
+  expect(node.textContent).toContain('周末阅读')
+  act(() => node.querySelectorAll<HTMLButtonElement>('[role=tab]')[0]!.click())
+  expect(node.querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('true')
+})
+
+it('falls back to a single track for invalid spans, without putting model input into CSS', () => {
+  const source = JSON.stringify({ type: 'Grid', props: { columns: 4, spans: ['bad-class', 5, 3] },
+    children: [1, 2, 3].map(value => ({ type: 'Metric', props: { label:'读数', value } })) })
+  act(() => root.render(<GenUI bare source={source} />))
+  expect(Array.from(node.querySelectorAll('[data-gen-ui-span]'), el => el.getAttribute('data-gen-ui-span'))).toEqual(['1','1','3'])
+  expect(node.innerHTML).not.toContain('bad-class')
+})
+
+it('allows duplicate generated tab ids to be corrected without losing access to later panels', () => {
+  const source = JSON.stringify({ type: 'Tabs', props: { id:'section', tabs: [
+    { id: 'a', label: '第一项', content: '一' }, { id: 'a', label: '第二项', content: '二' },
+  ] } })
+  act(() => root.render(<GenUI bare source={source} />))
+  act(() => node.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click())
+  expect(node.querySelector('[role=tabpanel]')?.textContent).toBe('二')
+})

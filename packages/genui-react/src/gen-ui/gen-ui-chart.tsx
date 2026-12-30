@@ -32,6 +32,7 @@ export interface GenUiChartProps {
   threshold?: number
   thresholdLabel?: string
   height?: number
+  compactHeight?: number
   className?: string
 }
 
@@ -153,6 +154,7 @@ function ChartView({
   threshold,
   thresholdLabel,
   height: heightProp,
+  compactHeight,
   className,
 }: GenUiChartProps & { kind: string }) {
   const { xKey, series } = useMemo(() => {
@@ -237,7 +239,7 @@ function ChartView({
   }
 
   return (
-    <CartesianChart kind={kind} title={title} data={data} {...selection} xKey={xKey} series={series} height={height}
+    <CartesianChart kind={kind} title={title} data={data} {...selection} xKey={xKey} series={series} height={height} compactHeight={compactHeight}
       unit={unit} threshold={Number.isFinite(threshold) ? threshold : undefined}
       thresholdLabel={thresholdLabel} className={className} />
   )
@@ -358,10 +360,12 @@ function RadialChart({ kind, title, data, xKey, yKey, unit, className, selectedI
 
 type CartesianProps = ChartSelection & GenUiChartProps & { kind: string, series: GenUiChartSeries[], xKey: string, height: number }
 
-function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thresholdLabel, height, className, selectedIndex, onSelectIndex }: CartesianProps) {
+function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thresholdLabel, height: defaultHeight, compactHeight, className, selectedIndex, onSelectIndex }: CartesianProps) {
   const id = useId()
   const container = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(360)
+  const height = width < 480 && typeof compactHeight === 'number' && Number.isFinite(compactHeight)
+    ? Math.max(150, Math.min(360, compactHeight)) : defaultHeight
   const { row: active, control, point, setHover, select, selected } = useChartCursor<SVGSVGElement>(
     data.length, { selectedIndex, onSelectIndex }, 1, data.length - 1,
   )

@@ -1,3 +1,4 @@
+import { expandPanels, panelField, withoutChildren } from './panel-content.js'
 import {
   FORBIDDEN_GEN_UI_KEYS,
   GEN_UI_CHROME_MODES,
@@ -419,7 +420,8 @@ function pruneInline(doc: StreamDocument, elements: StreamDocument['elements'], 
 
 function collectReferences(raw: unknown, refs: Set<string>, depth = 1) {
   if (depth > GEN_UI_MAX_DEPTH || !isPlainGenUiObject(raw)) return
-  const children = Array.isArray(raw.children) ? raw.children : [raw.children]
+  const expanded = expandPanels(raw)
+  const children = Array.isArray(expanded.children) ? expanded.children : [expanded.children]
   for (const child of children) {
     if (typeof child === 'string') refs.add(child.trim())
     else if (isPlainGenUiObject(child)) collectReferences(child, refs, depth + 1)
@@ -432,7 +434,7 @@ function writeElement(
   const replacingChildren = Boolean(doc.elements[id]?.children?.length)
   // Flattening writes descendants first. Stage nested edits so a bad child
   // cannot leak valid siblings or discard the previous version of the row.
-  const staged = replacingChildren || (isPlainGenUiObject(raw) && raw.children !== undefined)
+  const staged = replacingChildren || (isPlainGenUiObject(raw) && (raw.children !== undefined || panelField(raw.type) !== undefined))
   const elements = staged ? { ...doc.elements } : doc.elements
   if (replacingChildren) {
     const refs = batchRefs ?? new Set(reserved)
@@ -472,13 +474,9 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
         doc.standalone.delete(targetId)
         if (targetId === 'root') doc.hasExplicitRootId = false
         if (hadChildren) pruneInline(doc, elements, targetId, new Set())
-        for (const el of Object.values(elements)) {
-          if (!el.children?.length) continue
-          const nextChildren = el.children.filter((cid) => cid !== targetId)
-          if (nextChildren.length !== el.children.length) {
-            if (nextChildren.length > 0) el.children = nextChildren
-            else delete el.children
-          }
+        const removed = new Set([targetId])
+        for (const [id, el] of Object.entries(elements)) {
+          if (el.children) elements[id] = withoutChildren(el, removed)
         }
       }
       doc.appliedLines += 1

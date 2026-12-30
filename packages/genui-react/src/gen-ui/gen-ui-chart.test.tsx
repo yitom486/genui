@@ -222,3 +222,31 @@ it('rejects malformed numeric separators instead of merging digits', () => {
   const html = renderToStaticMarkup(<GenUiChart data={[{name:'A', n:1}, {name:'B', n:'1,2%3'}]} />)
   expect(html).toContain('n 暂无数据')
 })
+
+it('uses compactHeight only on narrow plots and keeps the selected reading on resize', () => {
+  let resize!: (width: number) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: ResizeObserverCallback) {
+      resize = width => cb([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    observe() {}
+    disconnect() {}
+  })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    const source = JSON.stringify({ type: 'Chart', props: { chartType: 'area', data: months, height: 280, compactHeight: 175 } })
+    act(() => root.render(<GenUI bare source={source} />))
+    const svg = host.querySelector('svg')!
+    act(() => resize(325))
+    expect(svg.getAttribute('height')).toBe('175')
+    act(() => { svg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })) })
+    act(() => resize(600))
+    expect(svg.getAttribute('height')).toBe('280')
+    expect(svg.getAttribute('aria-valuenow')).toBe('1')
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

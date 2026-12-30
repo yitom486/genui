@@ -29,10 +29,41 @@ export function StackComp({ props, children, runtime }: GenUiComponentProps) {
 
 const wideCells = new Set(['Grid', 'Stack', 'Card', 'Stepper', 'Tabs', 'Accordion', 'Chart', 'Table', 'Matrix', 'Compare'])
 
-export function GridComp({ id, props, children, runtime }: GenUiComponentProps) {
-  const cols = num(props.columns, 2)
+// Enable explicit spans and the column tracks at the same container width.
+// Applying spans on a narrower grid would create implicit columns.
+const spanLayouts = {
+  2: ['@xl:grid-cols-2', '', '@xl:col-span-2'],
+  3: ['@3xl:grid-cols-3', '', '@3xl:col-span-2', '@3xl:col-span-3'],
+  4: ['@5xl:grid-cols-4', '', '@5xl:col-span-2', '@5xl:col-span-3', '@5xl:col-span-4'],
+}
+
+export function GridComp({ id, props, children, childNodes, runtime }: GenUiComponentProps) {
+  const count = num(props.columns, 2)
+  const cols = Number.isInteger(count) && count >= 1 && count <= 4 ? count : 2
   const { elements } = runtime.result.spec
-  const wide = elements[id]?.children?.some(child => wideCells.has(elements[child]?.type ?? ''))
+  const spans = Array.isArray(props.spans) ? props.spans : []
+  const ids = elements[id]?.children
+  const layout = cols === 2 || cols === 3 || cols === 4 ? spanLayouts[cols] : undefined
+  if (layout && spans.length && childNodes) {
+    return (
+      <div className="@container w-full min-w-0">
+        <div className={cn('grid min-w-0 grid-cols-1', layout[0], gapClass(props.gap), runtime.streaming && streamEntry)}>
+          {childNodes.map((child, index) => {
+            if (child == null) return null
+            const width = spans[index]
+            const span = Number.isInteger(width) && width > 0 && width <= cols ? width : 1
+            return (
+              <div key={ids?.[index] ?? index} data-gen-ui-span={span}
+                className={cn('@container grid min-w-0 grid-cols-1', layout[span])}>
+                {child}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+  const wide = ids?.some(child => wideCells.has(elements[child]?.type ?? ''))
   const colClass = cn(
     'grid-cols-1',
     cols >= 2 && (wide ? '@xl:grid-cols-2' : '@xs:grid-cols-2'),
@@ -141,16 +172,18 @@ export function TabsComp({ props, childNodes, runtime }: GenUiComponentProps) {
   const fieldId = typeof props.id === 'string' && props.id.trim() ? props.id.trim() : ''
   const groupId = useId()
   const rawTabs = Array.isArray(props.tabs) ? props.tabs : []
+  const usedIds = new Set<string>()
   const tabs = rawTabs.map((item, idx) => {
-    if (typeof item === 'string') return { id: String(idx), label: item }
     const row = (item ?? {}) as Record<string, unknown>
-    return { id: str(row.id, String(idx)), label: str(row.label, `标签 ${idx + 1}`) }
+    let id = str(row.id, String(idx))
+    while (usedIds.has(id)) id += '-' + idx
+    usedIds.add(id)
+    return { id, label: typeof item === 'string' ? item : str(row.label, '标签 ' + (idx + 1)) }
   })
-  const [localIdx, setLocalIdx] = useState(0)
+  const [localTab, setLocalTab] = useState<string>()
   const stateTabId = fieldId ? str(runtime.state[fieldId]) : ''
   const controlledIdx = stateTabId ? tabs.findIndex((t) => t.id === stateTabId) : -1
-  const rawIdx = controlledIdx >= 0 ? controlledIdx : localIdx
-  const safeIdx = rawIdx < tabs.length ? rawIdx : 0
+  const safeIdx = controlledIdx >= 0 ? controlledIdx : Math.max(0, tabs.findIndex(t => t.id === localTab))
   if (tabs.length === 0) return <>{childNodes}</>
   return (
     <div className="min-w-0 space-y-2" data-testid="gen-ui-tabs">
@@ -168,7 +201,7 @@ export function TabsComp({ props, childNodes, runtime }: GenUiComponentProps) {
               onKeyDown={moveSelection}
               aria-selected={active}
               onClick={() => {
-                setLocalIdx(idx)
+                setLocalTab(tab.id)
                 if (fieldId) runtime.setField(fieldId, tab.id)
               }}
               className={cn(
