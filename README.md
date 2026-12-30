@@ -48,9 +48,9 @@ bash scripts/check-packages.sh
 
 ## 发布
 
-两个包同步升级版本。调整 React 包对 Core 的依赖范围后，更新锁文件。从默认分支手动运行 `publish.yml` 并输入版本号，或推送匹配标签（例如 `pkg-v0.1.0`）。工作流依次发布并校验 Core 和 React，重复运行时跳过同仓库已发布版本。
+两个包同步升级版本。调整 React 包对 Core 的依赖范围后，更新锁文件。从默认分支手动运行 `publish.yml` 并输入版本号，或推送匹配标签（例如 `pkg-v0.1.1`）。工作流依次发布并校验 Core 和 React，重复运行时跳过同仓库已发布版本。
 
-首次发布已完成。下一次发版前，为两个包分别绑定 [npm Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，选择 GitHub Actions 的 `yitom486/genui` 和 `publish.yml`，允许 `npm publish`，Environment 留空。新配置须在两天内完成首次成功发布。验证 OIDC 时无需向工作流提供 `NPM_TOKEN`。
+两个包均已绑定 [npm Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)。GitHub Actions 使用 `yitom486/genui` 的 `publish.yml` 通过 OIDC 直接发布，Environment 留空。工作流仅在发布任务中授予 `id-token: write`，无需配置 npm 写入令牌。
 
 npm 接受上传后可能要几分钟才能公开新版本。工作流最多为每个包等待十分钟。如果等待超时，先检查对应版本是否已能从 npm 下载，再用同一版本重跑。工作流会核对已发布包的仓库和版本，跳过已完成的包。
 

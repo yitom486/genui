@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Exact package version, for example 0.1.0'
+        description: 'Exact package version, for example 0.1.1'
         type: string
         required: true
 concurrency: genui-npm-release
@@ -36,4 +36,3 @@ jobs:
       - run: bun scripts/publish.ts
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
