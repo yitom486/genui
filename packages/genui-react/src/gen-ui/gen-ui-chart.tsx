@@ -2,6 +2,7 @@ import { measurement } from './numeric-text.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { axisLabels, chartScale, lineRuns, tickLabel } from './chart-layout.js'
 import { Button } from '../primitives/button.js'
+import { useChartCursor, type ChartSelection } from './chart-navigation.js'
 import { isShortcut } from './group-navigation.js'
 import { cn } from '../primitives/cn.js'
 import { GenUiExtraChart } from './gen-ui-chart-extra.js'
@@ -12,7 +13,11 @@ export interface GenUiChartSeries {
   color?: string
 }
 
+export type ChartValue = string | number | boolean | null
+
 export interface GenUiChartProps {
+  selectedValue?: ChartValue
+  onSelectionChange?: (value: ChartValue) => void
   chartType?: string
   title?: string
   data: Array<Record<string, unknown>>
@@ -135,6 +140,8 @@ function ChartView({
   kind,
   title,
   data: safeData,
+  selectedValue,
+  onSelectionChange,
   xKey: xKeyProp,
   yKey,
   sizeKey,
@@ -156,21 +163,45 @@ function ChartView({
           color: typeof s.color === 'string' ? s.color : undefined,
         }))
       : undefined
-    const explicit = !declared?.length && yKey && !EXTRA_CHART_KINDS.has(kind) ? [{ key: yKey }] : declared
+    const explicit = !declared?.length && yKey && kind !== 'scatter' ? [{ key: yKey }] : declared
     return inferKeys(safeData, xKeyProp, explicit)
   }, [safeData, xKeyProp, yKey, seriesProp, kind])
 
   const height = Math.min(360, Math.max(150, typeof heightProp === 'number' && Number.isFinite(heightProp) ? heightProp : 210))
 
+  let data = safeData
+  let scatterX: string | undefined
+  if (kind === 'scatter') {
+    const keys = Array.from(new Set(data.flatMap(row => Object.keys(row))))
+      .filter(k => k !== sizeKey && data.some(row => measurement(row[k]) !== null))
+    scatterX = keys.includes(xKey) ? xKey : keys.find(k => k !== yKey)
+    const y = yKey || series.find(s => s.key !== scatterX && s.key !== sizeKey)?.key || keys.find(k => k !== scatterX)
+    const x = scatterX
+    data = x && y ? safeData.filter(row => measurement(row[x]) !== null && measurement(row[y]) !== null) : []
+    yKey = y
+  }
+  const index = selectedValue == null ? -1 : data.findIndex(row => row[xKey] === selectedValue)
+  const selection: ChartSelection = {
+    selectedIndex: selectedValue === undefined ? undefined : index < 0 ? null : index,
+    onSelectIndex: onSelectionChange && (i => {
+      const v = i === null ? null : data[i]?.[xKey]
+      if (v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+        onSelectionChange(v)
+      }
+    }),
+  }
+
   const hasGaugeDirectValue = kind === 'gauge' && typeof value === 'number' && Number.isFinite(value)
-  const canRenderExtra = EXTRA_CHART_KINDS.has(kind) && (hasGaugeDirectValue || (safeData.length > 0 && (series.length > 0 || kind === 'scatter')))
+  const canRenderExtra = EXTRA_CHART_KINDS.has(kind) && (hasGaugeDirectValue || (data.length > 0 && (series.length > 0 || kind === 'scatter')))
 
   if (canRenderExtra) {
     return (
       <GenUiExtraChart
+        key={kind}
+        scatterX={scatterX}
         kind={kind}
         title={title}
-        data={safeData}
+        data={data} {...selection}
         xKey={xKey}
         yKey={yKey}
         sizeKey={sizeKey}
@@ -190,7 +221,7 @@ function ChartView({
     )
   }
 
-  if (safeData.length === 0 || series.length === 0) {
+  if (data.length === 0 || series.length === 0) {
     return (
       <div className={cn('rounded-lg border border-border/50 bg-muted/20 px-3 py-4 text-center text-[11px] text-muted-foreground', className)}>
         {title ? <p className="mb-1 font-medium text-foreground">{title}</p> : null}
@@ -201,24 +232,25 @@ function ChartView({
 
   // ── Pie / Donut ──
   if (kind === 'pie' || kind === 'donut') {
-    return <RadialChart kind={kind} title={title} data={safeData} xKey={xKey} yKey={series[0]!.key}
+    return <RadialChart kind={kind} title={title} data={data} {...selection} xKey={xKey} yKey={series[0]!.key}
       unit={unit} className={className} />
   }
 
   return (
-    <CartesianChart kind={kind} title={title} data={safeData} xKey={xKey} series={series} height={height}
+    <CartesianChart kind={kind} title={title} data={data} {...selection} xKey={xKey} series={series} height={height}
       unit={unit} threshold={Number.isFinite(threshold) ? threshold : undefined}
       thresholdLabel={thresholdLabel} className={className} />
   )
 }
 
-type RadialProps = Pick<GenUiChartProps, 'title' | 'data' | 'className' | 'unit'> & {
+type RadialProps = ChartSelection & Pick<GenUiChartProps, 'title' | 'data' | 'className' | 'unit'> & {
   kind: 'pie' | 'donut'
   xKey: string
   yKey: string
 }
 
-function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialProps) {
+function RadialChart({ kind, title, data, xKey, yKey, unit, className, selectedIndex, onSelectIndex }: RadialProps) {
+  const legend = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState<string | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const occurrences = new Map<string, number>()
@@ -242,15 +274,17 @@ function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialP
     cursor += 360 * share
     return { ...slice, start, end: cursor, pct: (share * 100).toFixed(1) + '%' }
   })
-  const selected = arcs.findIndex(s => s.id === pinned)
+  const selected = selectedIndex === undefined ? arcs.findIndex(s => s.id === pinned) : selectedIndex ?? -1
   const active = arcs.find(s => s.id === hover) ?? arcs[selected]
   useEffect(() => {
     if (selected < 0) setPinned(null)
   }, [selected])
-  const toggle = (id: string) => {
+  const select = (index: number) => {
     setHover(null)
-    setPinned(prev => prev === id ? null : id)
+    setPinned(arcs[index]?.id ?? null)
+    onSelectIndex?.(index < 0 ? null : index)
   }
+  const toggle = (id: string) => select(arcs[selected]?.id === id ? -1 : arcs.findIndex(s => s.id === id))
   const name = title || (kind === 'pie' ? '饼图' : '环形图')
 
   return (
@@ -264,7 +298,10 @@ function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialP
               fill={arc.color} className="cursor-pointer motion-safe:transition-opacity"
               opacity={!active || active === arc ? 0.92 : 0.45}
               onPointerEnter={e => { if (e.pointerType === 'mouse') setHover(arc.id) }}
-              onPointerLeave={() => setHover(null)} onClick={() => toggle(arc.id)} />
+              onPointerLeave={() => setHover(null)} onClick={() => {
+                toggle(arc.id)
+                legend.current?.querySelectorAll('button')[arcs.indexOf(arc)]?.focus({ preventScroll: true })
+              }} />
           ))}
           {kind === 'donut' && (
             <g textAnchor="middle" pointerEvents="none">
@@ -277,7 +314,7 @@ function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialP
             </g>
           )}
         </svg>
-        <div role="group" aria-label={name + '图例'} className="min-w-0 flex-[1_1_160px] space-y-1">
+        <div ref={legend} role="group" aria-label={name + '图例'} className="min-w-0 flex-[1_1_160px] space-y-1">
           {arcs.map((arc, index) => (
             <Button key={arc.id} type="button" variant="ghost" size="sm"
               tabIndex={index === Math.max(0, selected) ? 0 : -1} aria-pressed={selected === index}
@@ -291,13 +328,16 @@ function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialP
                   case 'End': next = arcs.length - 1; break
                   case 'ArrowUp': case 'ArrowLeft': next = (index + arcs.length - 1) % arcs.length; break
                   case 'ArrowDown': case 'ArrowRight': next = (index + 1) % arcs.length; break
-                  case 'Escape': next = -1; break
+                  case 'Escape':
+                    if (selected < 0) return
+                    event.stopPropagation()
+                    next = -1
+                    break
                   default: return
                 }
                 event.preventDefault()
-                setHover(null)
-                setPinned(arcs[next]?.id ?? null)
-                event.currentTarget.parentElement?.querySelectorAll('button')[Math.max(0, next)]?.focus()
+                select(next)
+                legend.current?.querySelectorAll('button')[Math.max(0, next)]?.focus()
               }}
               className={cn('h-auto min-h-9 w-full flex-wrap justify-between gap-x-2 gap-y-0.5 px-2 py-1.5 text-xs whitespace-normal',
                 active === arc && 'bg-muted')}>
@@ -316,14 +356,15 @@ function RadialChart({ kind, title, data, xKey, yKey, unit, className }: RadialP
   )
 }
 
-type CartesianProps = GenUiChartProps & { kind: string, series: GenUiChartSeries[], xKey: string, height: number }
+type CartesianProps = ChartSelection & GenUiChartProps & { kind: string, series: GenUiChartSeries[], xKey: string, height: number }
 
-function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thresholdLabel, height, className }: CartesianProps) {
+function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thresholdLabel, height, className, selectedIndex, onSelectIndex }: CartesianProps) {
   const id = useId()
   const container = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(360)
-  const [selected, setSelected] = useState<number | null>(null)
-  const [hover, setHover] = useState<number | null>(null)
+  const { row: active, control, point, setHover, select, selected } = useChartCursor<SVGSVGElement>(
+    data.length, { selectedIndex, onSelectIndex }, 1, data.length - 1,
+  )
   useEffect(() => {
     if (!container.current || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
@@ -335,7 +376,6 @@ function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thre
   }, [])
 
   const last = data.length - 1
-  const active = Math.min(hover ?? selected ?? last, last)
   const bars = kind === 'bar'
   const labels = data.map((row, i) => String(row[xKey] ?? '#' + (i + 1)))
   const columns = series.map((s, i) => ({
@@ -376,24 +416,9 @@ function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thre
       </div>
       <svg viewBox={'0 0 ' + width + ' ' + height} height={height}
         className="my-2 block w-full cursor-crosshair touch-pan-y rounded-md text-foreground select-none focus-visible:outline-2 focus-visible:outline-ring"
-        tabIndex={0} role="slider" aria-label={title || '图表读数'} aria-valuemin={1} aria-valuemax={data.length}
-        aria-valuenow={active + 1} aria-valuetext={[labels[active], ...readings.map(r => r.name + ' ' + r.text)].join('，')}
-        onPointerLeave={() => setHover(null)}
-        onKeyDown={event => {
-          if (isShortcut(event)) return
-          let next: number | null
-          switch (event.key) {
-            case 'ArrowLeft': case 'ArrowDown': next = Math.max(0, active - 1); break
-            case 'ArrowRight': case 'ArrowUp': next = Math.min(last, active + 1); break
-            case 'Home': next = 0; break
-            case 'End': next = last; break
-            case 'Escape': next = null; break
-            default: return
-          }
-          event.preventDefault()
-          setHover(null)
-          setSelected(next)
-        }}>
+        {...control} aria-label={title || '图表读数'}
+        aria-valuetext={[labels[active], ...readings.map(r => r.name + ' ' + r.text)].join('，')}
+        onPointerLeave={() => setHover(null)}>
         {scale.ticks.map((t, i) => (
           <g key={i}>
             <line x1={left} y1={y(t)} x2={right} y2={y(t)} stroke="currentColor" data-zero={t === 0 || undefined}
@@ -457,9 +482,11 @@ function CartesianChart({ kind, title, data, xKey, series, unit, threshold, thre
         {data.map((_, i) => {
           const start = i === 0 ? left - 5 : x(i) - step / 2
           const end = i === last ? right + 5 : x(i) + step / 2
+          const hit = point(i)
+          // Linked charts commit only completed clicks so scrolling cannot change the table.
           return <rect key={i} x={start} y={0} width={end - start} height={height} fill="transparent"
-            onPointerEnter={event => { if (event.pointerType === 'mouse') setHover(i) }}
-            onPointerDown={() => { setHover(null); setSelected(i) }} />
+            {...hit} onClick={onSelectIndex ? hit.onClick : undefined}
+            onPointerDown={onSelectIndex ? undefined : () => select(selected === i ? null : i)} />
         })}
       </svg>
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-xs wrap-anywhere tabular-nums">

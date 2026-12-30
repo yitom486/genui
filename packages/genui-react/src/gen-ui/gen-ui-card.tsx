@@ -111,6 +111,7 @@ function renderGenUiElement(
   depth: number,
 ): ReactNode {
   if (depth > MAX_RENDER_DEPTH || visiting.has(elementId)) return null
+  if (!Object.hasOwn(elements, elementId)) return null
   const el = elements[elementId]
   if (!el) return null
 
@@ -122,9 +123,17 @@ function renderGenUiElement(
   nextVisiting.add(elementId)
 
   const childIds = Array.isArray(el.children) ? el.children : []
-  const childNodes: ReactNode[] = childIds.map((cid) =>
-    renderGenUiElement(cid, elements, catalog, runtime, nextVisiting, depth + 1),
-  )
+  // Keep later siblings in their declared grid cells as out-of-order JSONL arrives.
+  // Limit speculative layout to three rows of a four-column grid.
+  let pending = 0
+  const reserve = runtime.streaming && (el.type === 'Grid' || el.type === 'Stack')
+  const childNodes: ReactNode[] = childIds.map((cid, index) => {
+    if (reserve && !Object.hasOwn(elements, cid) && pending++ < 12) {
+      return <div key={'pending:' + index} data-gen-ui-pending="" aria-hidden="true"
+        className="min-h-16 min-w-0 flex-1 rounded-xl bg-muted/45 motion-safe:animate-pulse" />
+    }
+    return renderGenUiElement(cid, elements, catalog, runtime, nextVisiting, depth + 1)
+  })
 
   const Comp = Object.hasOwn(catalog, el.type) ? catalog[el.type] : undefined
   if (!Comp) {

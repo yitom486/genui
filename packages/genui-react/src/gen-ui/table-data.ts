@@ -1,3 +1,4 @@
+import { resolveGenUiValue } from '@yitom/genui-core/expression'
 import { measurement } from './numeric-text.js'
 import { str } from './gen-ui-helpers.js'
 
@@ -48,12 +49,29 @@ function sortValue(text: string) {
   return raw.endsWith('%') ? n / 100 : n
 }
 
-export function visibleRows(rows: Row[], columns: Column[], search: string, sort: TableSort | null) {
+type Criterion = [key: string, value: string | number | boolean]
+
+export function tableFilter(raw: unknown, columns: Column[], scope: Row): Criterion[] {
+  const filter = resolveGenUiValue(raw, scope)
+  if (!isRow(filter)) return []
+  const criteria: Criterion[] = []
+  for (const { key } of columns) {
+    if (!Object.hasOwn(filter, key)) continue
+    // Bound records are already resolved. Only interpret templates in a literal filter.
+    const value = typeof raw === 'string' ? filter[key] : resolveGenUiValue(filter[key], scope)
+    if ((typeof value === 'string' && value !== '') || typeof value === 'boolean'
+      || (typeof value === 'number' && Number.isFinite(value))) criteria.push([key, value])
+  }
+  return criteria
+}
+
+export function visibleRows(rows: Row[], columns: Column[], search: string, sort: TableSort | null, criteria: Criterion[] = []) {
   const query = normalize(search.trim())
   // Preserve a row's identity when sorting or filtering the same source.
   const indexed = rows.map((row, index) => ({ row, index }))
-  const filtered = query
-    ? indexed.filter(({ row }) => columns.some(col => normalize(cellText(row, col)).includes(query)))
+  const filtered = query || criteria.length
+    ? indexed.filter(({ row }) => criteria.every(([key, value]) => Object.hasOwn(row, key) && row[key] === value)
+      && (!query || columns.some(col => normalize(cellText(row, col)).includes(query))))
     : indexed
   const column = columns.find(col => col.key === sort?.key)
   if (!sort || !column) return filtered

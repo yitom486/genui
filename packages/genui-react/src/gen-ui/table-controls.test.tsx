@@ -33,7 +33,7 @@ function text(value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
-const names = () => Array.from(host.querySelectorAll('tbody tr td:first-child'), td => td.textContent)
+const names = () => Array.from(host.querySelectorAll('[data-testid=gen-ui-table] tbody tr td:first-child'), td => td.textContent)
 const books = [
   { name: 'A', pages: '1,024', progress: '9%' },
   { name: 'B', pages: null, progress: '85%' },
@@ -300,4 +300,67 @@ it('leaves multi-select choices independently tabbable and does not hijack modif
   expect(host.querySelectorAll('[aria-pressed=true]')).toHaveLength(2)
   act(() => { buttons[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true })) })
   expect(buttons[2]!.getAttribute('aria-checked')).toBe('true')
+})
+
+const groups = [{ group: 0, sum: 8 }, { group: 1, sum: 10 }, { group: 10, sum: 6 }]
+const grouped = [
+  { name: 'A', group: 0 }, { name: 'B', group: 1 }, { name: 'C', group: 10 },
+  { name: 'D', group: 1 }, { name: 'E', group: '1' },
+]
+it.each(['bar', 'radar', 'heatmap', 'stackedBar'])('links %s to a typed exact filter without resetting the sort', chartType => {
+  render(
+    { type: 'Chart', props: { chartType, data: groups, xKey: 'group', selectionKey: 'chosen' } },
+    { type: 'Table', props: { rows: grouped, filter: { group: '{{chosen}}' }, pageSize: 1 } },
+  )
+  press('name')
+  press('下一页')
+  expect(names()).toEqual(['B'])
+  const plot = host.querySelector('[role=slider]')!
+  key(plot, 'Home')
+  expect(names()).toEqual(['A'])
+  expect(host.textContent).toContain('1 / 5 条')
+  key(plot, chartType === 'heatmap' ? 'ArrowDown' : 'ArrowRight')
+  expect(host.textContent).toContain('2 / 5 条')
+  expect(names()).toEqual(['B'])
+  press('下一页')
+  expect(names()).toEqual(['D'])
+  key(plot, 'Escape')
+  expect(names()).toEqual(['A'])
+  expect(host.querySelector('th[aria-sort]')?.getAttribute('aria-sort')).toBe('ascending')
+})
+
+it('synchronizes selections across plots and never commits pointer previews', () => {
+  const chart = { data: groups, xKey: 'group', selectionKey: 'chosen' }
+  render({ state: { chosen: 1 } },
+    { type: 'Chart', props: { ...chart, chartType: 'donut' } },
+    { type: 'Chart', props: { ...chart, chartType: 'line' } },
+    { type: 'Table', props: { rows: grouped, filter: { group: '{{chosen}}' } } })
+  const buttons = host.querySelectorAll<HTMLButtonElement>('[data-chart-type=donut] button')
+  const plot = host.querySelector('[role=slider]')!
+  expect(buttons[1]?.getAttribute('aria-pressed')).toBe('true')
+  expect(names()).toEqual(['B', 'D'])
+  act(() => { buttons[2]!.dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true })) })
+  expect(names()).toEqual(['B', 'D'])
+  act(() => buttons[2]!.click())
+  expect(plot.getAttribute('aria-valuenow')).toBe('3')
+  expect(names()).toEqual(['C'])
+  key(plot, 'Home')
+  expect(buttons[0]?.getAttribute('aria-pressed')).toBe('true')
+  act(() => buttons[0]!.click())
+  expect(names()).toHaveLength(5)
+})
+
+it('combines search with multiple visible fields while ignoring hidden and null criteria', () => {
+  render({ type: 'Table', props: {
+    rows: [{ name: 'Ab', done: false }, { name: 'Abc', done: true }, { name: 'BA', done: false }],
+    columns: ['name', 'done'], search: 'ab', filter: { done: false, name: null, hidden: 4 },
+  } })
+  expect(names()).toEqual(['Ab'])
+})
+
+it('treats a bound filter record as data and never evaluates its values twice', () => {
+  render({ state: { query: { name: '{{other}}' }, other: 'elsewhere' } },
+    { type: 'Table', props: { rows: '{{rows}}', filter: '{{query}}' } },
+    { state: { rows: [{ name: '{{other}}' }, { name: 'elsewhere' }] } })
+  expect(names()).toEqual(['{{other}}'])
 })

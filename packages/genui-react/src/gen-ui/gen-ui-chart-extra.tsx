@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useChartCursor, type ChartSelection } from './chart-navigation.js'
+import { measurement } from './numeric-text.js'
 import { cn } from '../primitives/cn.js'
 import type { GenUiChartSeries } from './gen-ui-chart.js'
 
-export interface ExtraChartRenderProps {
+export interface ExtraChartRenderProps extends ChartSelection {
+  scatterX?: string
   kind: string
   title?: string
   data: Array<Record<string, unknown>>
@@ -148,9 +150,28 @@ export function GenUiExtraChart({
   formatNum,
   asNumber,
   className,
+  scatterX,
+  ...selection
 }: ExtraChartRenderProps) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
-  const [hoverCell, setHoverCell] = useState<{ row: number; col: number } | null>(null)
+  const matrix = kind === 'heatmap'
+  const columns = matrix ? Math.max(1, Math.min(12, series.length)) : 1
+  const { point, control, row: hoverIdx, col: activeColumn } = useChartCursor(data.length, selection, columns, 0, matrix)
+  const current = data[hoverIdx]
+  const label = String(current?.[xKey] ?? '#' + (hoverIdx + 1))
+  const display = (value: unknown) => {
+    const n = measurement(value)
+    return n === null ? '暂无数据' : formatNum(n) + (unit ? ' ' + unit : '')
+  }
+  function readout(name: string, values: string[]) {
+    return (
+      <div {...control} aria-label={title || '图表读数'} aria-valuetext={[name, ...values].join('，')}
+        className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs tabular-nums wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
+        <strong className="font-semibold text-foreground">{name}</strong>
+        {values.map((text, i) => <span key={i} className="text-muted-foreground">{text}</span>)}
+      </div>
+    )
+  }
+  const seriesReadout = () => readout(label, series.map(s => (s.label || s.key) + ' ' + display(current?.[s.key])))
   const hasThreshold = typeof threshold === 'number' && Number.isFinite(threshold)
 
   // ── 1. Gauge（仪表盘） ──
@@ -239,7 +260,6 @@ export function GenUiExtraChart({
       ...rows.map((r) => Math.max(0, ...series.map((s) => asNumber(r[s.key])))),
       hasThreshold ? threshold : 0,
     )
-    const activeRow = hoverIdx != null ? rows[hoverIdx] : null
     return (
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type="horizontalBar">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -261,8 +281,7 @@ export function GenUiExtraChart({
             return (
               <div
                 key={ri}
-                onMouseEnter={() => setHoverIdx(ri)}
-                onMouseLeave={() => setHoverIdx(null)}
+                {...point(ri)}
                 className={cn('rounded px-1 py-0.5 transition-colors', hoverIdx === ri ? 'bg-muted/50' : '')}
               >
                 <div className="mb-0.5 flex items-center justify-between gap-2 text-[11px]">
@@ -298,16 +317,7 @@ export function GenUiExtraChart({
             )
           })}
         </div>
-        {activeRow && series.length > 1 ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded bg-muted/40 px-2 py-1 text-[10px]">
-            <span className="font-semibold text-foreground">{String(activeRow[xKey] ?? '')}</span>
-            {series.map((s) => (
-              <span key={s.key} className="font-mono text-muted-foreground">
-                {s.label || s.key}: <strong className="text-foreground">{formatNum(asNumber(activeRow[s.key]))}</strong>
-              </span>
-            ))}
-          </div>
-        ) : null}
+        {seriesReadout()}
       </div>
     )
   }
@@ -328,7 +338,6 @@ export function GenUiExtraChart({
     const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => maxVal * t)
     const stepX = plotW / Math.max(1, data.length)
     const barW = Math.max(8, Math.min(36, stepX * 0.62))
-    const activeRow = hoverIdx != null ? data[hoverIdx] : null
 
     return (
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type="stackedBar">
@@ -359,7 +368,8 @@ export function GenUiExtraChart({
             const cx = padLeft + di * stepX + stepX / 2
             let acc = 0
             return (
-              <g key={di} className="cursor-pointer" onMouseEnter={() => setHoverIdx(di)} onMouseLeave={() => setHoverIdx(null)}>
+              <g key={di} className="cursor-pointer" {...point(di)}>
+                <rect x={cx - stepX / 2} y={padTop} width={stepX} height={plotH} fill="transparent" />
                 {series.map((s, si) => {
                   const val = Math.max(0, asNumber(row[s.key]))
                   const yBottom = yOf(acc)
@@ -373,7 +383,7 @@ export function GenUiExtraChart({
                       width={barW}
                       height={Math.max(0.5, yBottom - yTop)}
                       fill={s.color || palette[si % palette.length]}
-                      fillOpacity={hoverIdx == null || hoverIdx === di ? 0.9 : 0.45}
+                      fillOpacity={hoverIdx === di ? 0.9 : 0.45}
                       rx={si === series.length - 1 ? 2 : 0}
                     />
                   )
@@ -399,18 +409,7 @@ export function GenUiExtraChart({
             )
           })}
         </svg>
-        {activeRow ? (
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md bg-muted/50 px-2 py-1 text-[10px]">
-            <span className="font-semibold text-foreground">{String(activeRow[xKey] ?? '')}</span>
-            {series.map((s, si) => (
-              <span key={s.key} className="inline-flex items-center gap-1 text-muted-foreground">
-                <span className="size-1.5 rounded-full" style={{ backgroundColor: s.color || palette[si % palette.length] }} />
-                <span>{s.label || s.key}:</span>
-                <span className="font-mono font-medium text-foreground">{formatNum(asNumber(activeRow[s.key]))}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
+        {seriesReadout()}
       </div>
     )
   }
@@ -461,8 +460,6 @@ export function GenUiExtraChart({
                   y={lp.y + 3}
                   textAnchor={anchor}
                   className={cn('text-[9.5px] cursor-pointer', hoverIdx === i ? 'fill-foreground font-semibold' : 'fill-muted-foreground')}
-                  onMouseEnter={() => setHoverIdx(i)}
-                  onMouseLeave={() => setHoverIdx(null)}
                 >
                   {truncateLabel(String(row[xKey] ?? `#${i + 1}`), 9)}
                 </text>
@@ -493,24 +490,19 @@ export function GenUiExtraChart({
                     r={hoverIdx === p.i ? 4 : 2.5}
                     fill={color}
                     className="cursor-pointer"
-                    onMouseEnter={() => setHoverIdx(p.i)}
-                    onMouseLeave={() => setHoverIdx(null)}
                   />
                 ))}
               </g>
             )
           })}
+          {/* A whole sector, including the axis label, is a touch target. */}
+          {axes.map((_, i) => (
+            <path key={i}
+              d={arcSegment(cx, cy, radius + 32, angleOf(i - 0.5), angleOf(i + 0.5)) + ' L ' + cx + ' ' + cy + ' Z'}
+              fill="transparent" className="cursor-pointer" {...point(i)} />
+          ))}
         </svg>
-        {hoverIdx != null && axes[hoverIdx] ? (
-          <div className="mt-1 flex flex-wrap items-center gap-2 rounded bg-muted/50 px-2 py-1 text-[10px]">
-            <span className="font-semibold text-foreground">{String(axes[hoverIdx]![xKey] ?? '')}</span>
-            {series.map((s) => (
-              <span key={s.key} className="font-mono text-muted-foreground">
-                {s.label || s.key}: <strong className="text-foreground">{formatNum(asNumber(axes[hoverIdx]![s.key]))}</strong>
-              </span>
-            ))}
-          </div>
-        ) : null}
+        {seriesReadout()}
       </div>
     )
   }
@@ -518,9 +510,8 @@ export function GenUiExtraChart({
   // ── 5. Scatter / Bubble（散点/气泡图） ──
   if (kind === 'scatter') {
     const first = data[0] ?? {}
-    const numKeys = Object.keys(first).filter((k) => typeof first[k] === 'number' || !Number.isNaN(Number(first[k])))
-    const resolvedXKey = numKeys.includes(xKey) ? xKey : numKeys[0] ?? xKey
-    const resolvedYKey = yKey || series[0]?.key || numKeys[1] || numKeys[0] || 'y'
+    const resolvedXKey = scatterX ?? xKey
+    const resolvedYKey = yKey ?? 'y'
     const labelKey = Object.keys(first).find((k) => typeof first[k] === 'string') ?? resolvedXKey
     const pts = data.map((row, idx) => ({
       idx,
@@ -547,7 +538,7 @@ export function GenUiExtraChart({
     const plotH = vbHeight - padTop - padBottom
     const xOf = (v: number) => padLeft + ((v - minX) / (maxX - minX)) * plotW
     const yOf = (v: number) => padTop + plotH - ((v - minY) / (maxY - minY)) * plotH
-    const active = hoverIdx != null ? pts[hoverIdx] : null
+    const active = pts[hoverIdx]
 
     return (
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type="scatter">
@@ -571,6 +562,10 @@ export function GenUiExtraChart({
           {hasThreshold ? (
             <line x1={padLeft} y1={yOf(threshold)} x2={vbWidth - padRight} y2={yOf(threshold)} stroke="var(--destructive, #ef4444)" strokeWidth={1.4} strokeDasharray="4 3" />
           ) : null}
+          {pts.map(pt => (
+            <circle key={pt.idx} cx={xOf(pt.x)} cy={yOf(pt.y)} r={13}
+              fill="transparent" className="cursor-pointer" {...point(pt.idx)} />
+          ))}
           {pts.map((pt) => {
             const r = sizeKey ? 3.5 + (pt.size / maxSize) * 8.5 : 4.2
             return (
@@ -580,24 +575,19 @@ export function GenUiExtraChart({
                 cy={yOf(pt.y)}
                 r={hoverIdx === pt.idx ? r + 1.5 : r}
                 fill={pt.color}
-                fillOpacity={hoverIdx == null || hoverIdx === pt.idx ? 0.85 : 0.35}
+                fillOpacity={hoverIdx === pt.idx ? 0.85 : 0.35}
                 stroke="var(--background, #fff)"
                 strokeWidth={1}
                 className="cursor-pointer transition-all"
-                onMouseEnter={() => setHoverIdx(pt.idx)}
-                onMouseLeave={() => setHoverIdx(null)}
+                {...point(pt.idx)}
               />
             )
           })}
         </svg>
-        {active ? (
-          <div className="mt-1 flex flex-wrap items-center gap-2 rounded bg-muted/50 px-2 py-1 text-[10px] font-mono">
-            <span className="font-sans font-semibold text-foreground">{active.label}</span>
-            <span className="text-muted-foreground">{resolvedXKey}: <strong className="text-foreground">{formatNum(active.x)}</strong></span>
-            <span className="text-muted-foreground">{resolvedYKey}: <strong className="text-foreground">{formatNum(active.y)}</strong></span>
-            {sizeKey ? <span className="text-muted-foreground">{sizeKey}: <strong className="text-foreground">{formatNum(active.size)}</strong></span> : null}
-          </div>
-        ) : null}
+        {active && readout(active.label, [
+          resolvedXKey + ' ' + formatNum(active.x), resolvedYKey + ' ' + display(active.y),
+          ...(sizeKey ? [sizeKey + ' ' + formatNum(active.size)] : []),
+        ])}
       </div>
     )
   }
@@ -606,19 +596,12 @@ export function GenUiExtraChart({
   if (kind === 'heatmap') {
     const rows = data
     const cols = series.slice(0, 12)
-    const vals = rows.flatMap((r) => cols.map((c) => asNumber(r[c.key])))
+    const vals = rows.flatMap(r => cols.map(c => measurement(r[c.key]))).filter(n => n !== null)
+    if (!vals.length) vals.push(0)
     const minV = Math.min(...vals)
     const maxV = Math.max(...vals) === minV ? minV + 1 : Math.max(...vals)
     const baseColor = cols[0]?.color || palette[0]!
-    const activeVal =
-      hoverCell && rows[hoverCell.row] && cols[hoverCell.col]
-        ? {
-            rowLabel: String(rows[hoverCell.row]![xKey] ?? `#${hoverCell.row + 1}`),
-            colLabel: cols[hoverCell.col]!.label || cols[hoverCell.col]!.key,
-            val: asNumber(rows[hoverCell.row]![cols[hoverCell.col]!.key]),
-          }
-        : null
-
+    const field = cols[activeColumn]!
     return (
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type="heatmap">
         {title ? <p className="mb-2 text-xs font-semibold text-foreground">{title}</p> : null}
@@ -641,15 +624,14 @@ export function GenUiExtraChart({
                     {truncateLabel(String(row[xKey] ?? `#${ri + 1}`), 10)}
                   </td>
                   {cols.map((col, ci) => {
-                    const v = asNumber(row[col.key])
-                    const ratio = clamp((v - minV) / (maxV - minV), 0, 1)
-                    const opacity = 0.12 + ratio * 0.82
-                    const isHot = hoverCell?.row === ri && hoverCell?.col === ci
+                    const v = measurement(row[col.key])
+                    const ratio = v === null ? 0 : clamp((v - minV) / (maxV - minV), 0, 1)
+                    const opacity = v === null ? 0 : 0.12 + ratio * 0.82
+                    const isHot = hoverIdx === ri && activeColumn === ci
                     return (
                       <td
                         key={col.key}
-                        onMouseEnter={() => setHoverCell({ row: ri, col: ci })}
-                        onMouseLeave={() => setHoverCell(null)}
+                        {...point(ri * columns + ci)}
                         className={cn(
                           'relative h-7 min-w-[34px] cursor-pointer rounded text-center font-mono transition-transform',
                           isHot ? 'ring-1 ring-foreground/60' : '',
@@ -660,7 +642,7 @@ export function GenUiExtraChart({
                           style={{ backgroundColor: baseColor, opacity }}
                         />
                         <span className={cn('relative z-10 text-[9.5px] font-medium', ratio > 0.58 ? 'text-white' : 'text-foreground')}>
-                          {formatNum(v)}
+                          {v === null ? '—' : formatNum(v)}
                         </span>
                       </td>
                     )
@@ -670,12 +652,7 @@ export function GenUiExtraChart({
             </tbody>
           </table>
         </div>
-        {activeVal ? (
-          <div className="mt-1.5 rounded bg-muted/50 px-2 py-1 text-[10px] text-muted-foreground">
-            <strong className="text-foreground">{activeVal.rowLabel}</strong> × <strong className="text-foreground">{activeVal.colLabel}</strong>:{' '}
-            <span className="font-mono font-semibold text-foreground">{formatNum(activeVal.val)}{unit ?? ''}</span>
-          </div>
-        ) : null}
+        {readout(label, [(field.label || field.key) + ' ' + display(current?.[field.key])])}
       </div>
     )
   }
@@ -699,14 +676,13 @@ export function GenUiExtraChart({
             return (
               <div
                 key={idx}
-                onMouseEnter={() => setHoverIdx(idx)}
-                onMouseLeave={() => setHoverIdx(null)}
+                {...point(idx)}
                 className="flex flex-col items-center"
               >
                 <div
                   className={cn(
                     'flex h-7 items-center justify-between gap-2 rounded-md px-2.5 text-[11px] font-medium text-white transition-all',
-                    hoverIdx != null && hoverIdx !== idx ? 'opacity-65' : 'opacity-95',
+                    hoverIdx !== idx ? 'opacity-65' : 'opacity-95',
                   )}
                   style={{ width: `${widthPct}%`, backgroundColor: stage.color }}
                 >
@@ -719,6 +695,7 @@ export function GenUiExtraChart({
             )
           })}
         </div>
+        {readout(label, [display(current?.[primaryKey])])}
       </div>
     )
   }
@@ -757,7 +734,7 @@ export function GenUiExtraChart({
     const yOf = (v: number) => padTop + plotH - ((v - minY) / (maxY - minY)) * plotH
     const stepX = plotW / Math.max(1, bars.length)
     const barW = Math.max(10, Math.min(34, stepX * 0.62))
-    const active = hoverIdx != null ? bars[hoverIdx] : null
+    const active = bars[hoverIdx]
 
     return (
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type="waterfall">
@@ -785,8 +762,9 @@ export function GenUiExtraChart({
                 : 'var(--destructive, #ef4444)'
             const nextBar = bars[i + 1]
             return (
-              <g key={i} className="cursor-pointer" onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)}>
-                <rect x={x} y={yTop} width={barW} height={h} rx={2} fill={fill} fillOpacity={hoverIdx == null || hoverIdx === i ? 0.9 : 0.45} />
+              <g key={i} className="cursor-pointer" {...point(i)}>
+                <rect x={padLeft + i * stepX} y={padTop} width={stepX} height={plotH} fill="transparent" />
+                <rect x={x} y={yTop} width={barW} height={h} rx={2} fill={fill} fillOpacity={hoverIdx === i ? 0.9 : 0.45} />
                 {nextBar ? (
                   <line
                     x1={x + barW}
@@ -805,19 +783,9 @@ export function GenUiExtraChart({
             )
           })}
         </svg>
-        {active ? (
-          <div className="mt-1 flex items-center gap-2 rounded bg-muted/50 px-2 py-1 text-[10px] font-mono">
-            <span className="font-sans font-semibold text-foreground">{active.label}</span>
-            <span className="text-muted-foreground">
-              {active.isTotal ? '合计' : '变化'}:{' '}
-              <strong className="text-foreground">
-                {!active.isTotal && active.delta > 0 ? '+' : ''}
-                {formatNum(active.delta)}{unit ?? ''}
-              </strong>
-            </span>
-            <span className="text-muted-foreground">累计: <strong className="text-foreground">{formatNum(active.end)}{unit ?? ''}</strong></span>
-          </div>
-        ) : null}
+        {active && readout(active.label, [
+          (active.isTotal ? '合计 ' : '变化 ') + display(active.delta), '累计 ' + display(active.end),
+        ])}
       </div>
     )
   }
@@ -833,14 +801,14 @@ export function GenUiExtraChart({
     }))
     const total = items.reduce((s, item) => s + item.value, 0) || 1
     const rects = layoutTreemap(items, 2, 2, 356, Math.max(150, height) - 4, total)
-    const active = hoverIdx != null ? rects.find((r) => r.idx === hoverIdx) : null
+    const active = items[hoverIdx]
 
     return (
       <div className={cn('rounded-lg border border-border/50 bg-card/60 p-3', className)} data-testid="gen-ui-chart" data-chart-type="treemap">
         {title ? <p className="mb-1.5 text-xs font-semibold text-foreground">{title}</p> : null}
         <svg viewBox={`0 0 360 ${Math.max(150, height)}`} className="w-full select-none" role="img" aria-label={title ?? '矩形树图'}>
           {rects.map((r) => (
-            <g key={r.idx} className="cursor-pointer" onMouseEnter={() => setHoverIdx(r.idx)} onMouseLeave={() => setHoverIdx(null)}>
+            <g key={r.idx} className="cursor-pointer" {...point(r.idx)}>
               <rect
                 x={r.x + 1}
                 y={r.y + 1}
@@ -848,7 +816,7 @@ export function GenUiExtraChart({
                 height={Math.max(1, r.h - 2)}
                 rx={4}
                 fill={r.color}
-                fillOpacity={hoverIdx == null || hoverIdx === r.idx ? 0.86 : 0.45}
+                fillOpacity={hoverIdx === r.idx ? 0.86 : 0.45}
               />
               {r.w > 46 && r.h > 26 ? (
                 <text x={r.x + 7} y={r.y + 15} className="fill-white text-[10px] font-semibold">
@@ -863,13 +831,7 @@ export function GenUiExtraChart({
             </g>
           ))}
         </svg>
-        {active ? (
-          <div className="mt-1 flex items-center gap-2 rounded bg-muted/50 px-2 py-1 text-[10px]">
-            <span className="size-2 rounded-xs" style={{ backgroundColor: active.color }} />
-            <span className="font-semibold text-foreground">{active.label}</span>
-            <span className="font-mono text-muted-foreground">{formatNum(active.value)}{unit ?? ''} ({active.pct}%)</span>
-          </div>
-        ) : null}
+        {active && readout(active.label, [display(active.value), (active.value / total * 100).toFixed(1) + '%'])}
       </div>
     )
   }

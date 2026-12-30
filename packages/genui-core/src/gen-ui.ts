@@ -255,11 +255,18 @@ export function normalizeGenUiElementProps(
       else if (typeof next.mermaidCode === 'string') next.code = next.mermaidCode
     }
   } else if (type === 'Chart') {
-    if (next.chartType === undefined && typeof next.type === 'string') {
-      next.chartType = next.type
+    if (next.chartType === undefined) {
+      if (typeof next.type === 'string') next.chartType = next.type
+      else if (typeof next.kind === 'string') next.chartType = next.kind
+    }
+    if (next.data === undefined && (Array.isArray(next.rows) || typeof next.rows === 'string')) {
+      next.data = next.rows
+      delete next.rows
     }
     if (Array.isArray(next.series)) {
-      next.series.forEach((item, idx) => {
+      const series = next.series.map(item => typeof item === 'string' ? { key: item } : item)
+      next.series = series
+      series.forEach((item, idx) => {
         if (isPlainGenUiObject(item) && (typeof item.key !== 'string' || !item.key.trim())) {
           warnings.push({
             path: `${elementPath}.props.series[${idx}]`,
@@ -319,6 +326,10 @@ export function normalizeGenUiElementProps(
       )
     }
   } else if (type === 'Table') {
+    if (next.rows === undefined && (Array.isArray(next.data) || typeof next.data === 'string')) {
+      next.rows = next.data
+      delete next.data
+    }
     if (Array.isArray(next.columns)) {
       next.columns = next.columns.map((col) =>
         typeof col === 'string' ? { key: col, label: col } : col,
@@ -333,6 +344,13 @@ export function normalizeGenUiElementProps(
   }
 
   return Object.keys(next).length > 0 ? next : undefined
+}
+
+export function chartSelectionKey(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const key = raw.trim()
+  return isValidGenUiId(key) && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)
+    && !Object.hasOwn(Object.prototype, key) && !['true', 'false', 'null'].includes(key) ? key : undefined
 }
 
 function isValidGenUiId(id: string): boolean {
@@ -786,8 +804,8 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Compare', category: 'display', signature: 'Compare({ leftLabel?, rightLabel?, columns?: [{ title, badge?, tone?, summary?, points }], items?: [{ aspect, left, right, highlight?, note? }] })', summary: '左右方案/前后异同对照' },
   { type: 'Matrix', category: 'display', signature: 'Matrix({ xAxis?, yAxis?, quadrants?: [{ title, subtitle?, tone?, items }], rows?, columns?, cells? })', summary: '2×2 四象限或二维决策矩阵' },
   // data
-  { type: 'Table', category: 'data', signature: 'Table({ caption?, columns: [{ key, label, align?: "left"|"right", format?: "progress" }], rows, search?, pageSize?: number, sortable?: boolean })', summary: 'rows 支持绑定数组，search 可用 {{query}} 绑定输入框。长表可设置正整数 pageSize，在搜索和排序后分页。进度列使用 0–100 的数值或百分比字符串。' },
-  { type: 'Chart', category: 'data', signature: 'Chart({ chartType: "bar"|"stackedBar"|"horizontalBar"|"line"|"area"|"pie"|"donut"|"radar"|"scatter"|"heatmap"|"funnel"|"gauge"|"waterfall"|"treemap", title?, data, xKey?, yKey?, sizeKey?, value?, min?, max?, unit?, series?, threshold?, thresholdKey?, thresholdLabel?, height? })' },
+  { type: 'Table', category: 'data', signature: 'Table({ caption?, columns: [{ key, label, align?: "left"|"right", format?: "progress" }], rows, search?, filter?: object, pageSize?: number, sortable?: boolean })', summary: 'rows 支持绑定数组，search 可用 {{query}} 绑定输入框。长表可设置正整数 pageSize，在搜索和排序后分页。进度列使用 0–100 的数值或百分比字符串。' },
+  { type: 'Chart', category: 'data', signature: 'Chart({ chartType: "bar"|"stackedBar"|"horizontalBar"|"line"|"area"|"pie"|"donut"|"radar"|"scatter"|"heatmap"|"funnel"|"gauge"|"waterfall"|"treemap", title?, data, xKey?, yKey?, sizeKey?, value?, min?, max?, unit?, series?, threshold?, thresholdKey?, thresholdLabel?, selectionKey?: string, height? })' },
   { type: 'Diagram', category: 'data', signature: 'Diagram({ code, title?, caption? })', summary: '原生 Mermaid 图解' },
   { type: 'SvgVisual', category: 'data', signature: 'SvgVisual({ svg, title?, caption?, maxHeight? })', summary: '安全白名单内联矢量图（支持 {{expr}} 0ms 驱动与 var(--foreground/--muted-foreground/--border/--primary/--chart-1..5)，SVG 属性推荐单引号）' },
   { type: 'Timeline', category: 'data', signature: 'Timeline({ items: [{ title, time?, subtitle?, description?, status?: "done"|"active"|"pending" }] })' },
@@ -844,6 +862,9 @@ function formatCatalogSection(entries: readonly GenUiCatalogComponentMeta[]): st
 const GEN_UI_EXPRESSION_LINE =
   '本地 0ms 表达式运行时：在 `computed` 定义表达式（支持 `+ - * / % < <= > >= == != && || ! ?:` 与 `has(arr,v)/count(arr)/sum/min/max/clamp/round/abs/if`），在展示文本/数值/`Table.rows`/`Table.search`/`Table.pageSize`/`Chart.data`/`Chart.chartType`/`SvgVisual.svg` 中用 `{{expr}}` 插值，在任意元素用 `visibleWhen` 控制条件显隐。'
 
+const GEN_UI_FILTER_LINE =
+  '图表联动表格时，可给 Chart 设置 xKey="quarter" 和 selectionKey="chosenQuarter"，给 Table 设置 filter={"quarter":"{{chosenQuarter}}"}。按可见列的原始值和类型精确匹配，清空选择恢复全部。selectionKey 使用独立的状态变量名。'
+
 const GEN_UI_SCOPE_LINE =
   '需跨卡联动时，同一回答内的相关卡片使用相同的 sharedScope（1–40 位英文、数字、_ . : -）及状态键。内联示例：`{"meta":{"sharedScope":"watch"}}`。无关卡片省略此字段。'
 
@@ -865,6 +886,7 @@ export function buildGenUiToolDescription(
     '参数契约：`{ title, summary?, root, elements, state?, computed?, sharedScope?, submitLabel?, targetId? }`；每个 element 为 `{ type, props?, children?, visibleWhen? }`，`children` 为子元素 ID 数组（支持嵌套对象自动拍平与常见属性别名归一化）。',
     GEN_UI_EXPRESSION_LINE,
     GEN_UI_STATE_TYPE_LINE,
+    GEN_UI_FILTER_LINE,
     GEN_UI_SCOPE_LINE,
     `可用组件目录（共 ${entries.length} 种）：`,
     ...formatCatalogSection(entries),
@@ -890,6 +912,7 @@ export function buildGenUiInlinePrompt(
     '- 黄金范例 2（安全内联矢量图 + 0ms 滑块联动，SVG 属性用单引号）：\n  `{"state":{"pct":60},"computed":{"w":"pct * 2"}}`\n  `{"type":"Slider","props":{"id":"pct","label":"占比","min":10,"max":100,"unit":"%"}}`\n  `{"type":"SvgVisual","props":{"svg":"<svg viewBox=\'0 0 220 36\'><rect x=\'0\' y=\'8\' width=\'{{w}}\' height=\'20\' rx=\'6\' fill=\'var(--chart-1)\'/><text x=\'8\' y=\'22\' fill=\'var(--primary-foreground)\' font-size=\'11\'>{{pct}}%</text></svg>"}}`',
     GEN_UI_EXPRESSION_LINE,
     GEN_UI_STATE_TYPE_LINE,
+    GEN_UI_FILTER_LINE,
     GEN_UI_SCOPE_LINE,
     `可用组件目录（共 ${entries.length} 种）：`,
     ...formatCatalogSection(entries),

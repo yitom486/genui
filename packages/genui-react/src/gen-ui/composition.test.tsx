@@ -78,3 +78,32 @@ it('keeps the expanded accordion item attached to its id when the list is reorde
   const target = document.getElementById(button.getAttribute('aria-controls')!)!
   expect(target.textContent).toContain('A details')
 })
+
+it('reserves declared slots while streaming, preserves mounted siblings and removes unfilled slots at the end', () => {
+  const start = '{"id":"root","type":"Grid","children":["first","second","third"]}\n'
+    + '{"id":"second","type":"Text","props":{"content":"已经到达"}}\n'
+  const render = (source: string, streaming: boolean) => act(() => root.render(<GenUI source={source} bare streaming={streaming} />))
+  render(start, true)
+  const slots = () => node.querySelectorAll('[data-gen-ui-pending]')
+  expect(slots()).toHaveLength(2)
+  const sibling = slots()[0]!.nextElementSibling
+  expect(sibling?.textContent).toBe('已经到达')
+  expect(slots()[0]!.getAttribute('aria-hidden')).toBe('true')
+  const more = start + '{"id":"first","type":"Text","props":{"content":"第一项"}}\n'
+  render(more, true)
+  expect(slots()).toHaveLength(1)
+  expect(slots()[0]!.previousElementSibling).toBe(sibling)
+  render(more, false)
+  expect(slots()).toHaveLength(0)
+  expect(node.textContent).toContain('第一项')
+})
+
+it('does not reserve hidden components or create an unbounded list of placeholders', () => {
+  const source = JSON.stringify({ type: 'Grid', children: [
+    { type: 'Text', visibleWhen: 'false', props: { content: '隐藏' } },
+    ...Array.from({ length: 120 }, (_, i) => 'missing' + i),
+  ] }) + '\n'
+  act(() => root.render(<GenUI source={source} bare streaming />))
+  expect(node.textContent).not.toContain('隐藏')
+  expect(node.querySelectorAll('[data-gen-ui-pending]')).toHaveLength(12)
+})

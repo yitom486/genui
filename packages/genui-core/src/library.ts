@@ -1,4 +1,5 @@
 import { evaluateGenUiComputed, resolveGenUiValue } from './expression.js'
+import { validateBuiltin } from './validate-builtin.js'
 import { collectInitialGenUiState } from './initial-state.js'
 import {
   buildGenUiInlinePrompt, buildGenUiToolDescription, FORBIDDEN_GEN_UI_KEYS,
@@ -132,7 +133,10 @@ export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): 
             issues.push({ path: path + '.children[' + index + ']', message: '缺少子元素 ' + child })
           }
         })
-        if (builtins.has(element.type)) continue
+        if (builtins.has(element.type)) {
+          issues.push(...validateBuiltin(element, path + '.props', resolvedState))
+          continue
+        }
         if (!Object.hasOwn(definitions, element.type)) {
           issues.push({ path: path + '.type', message: '未注册组件 ' + element.type })
           continue

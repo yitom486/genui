@@ -18,8 +18,9 @@ import {
 import { Button } from '../primitives/button.js'
 import { useTableView } from './table-view.js'
 import { cn } from '../primitives/cn.js'
-import { cellText, progressValue, tableColumns, visibleRows } from './table-data.js'
+import { cellText, progressValue, tableColumns, tableFilter, visibleRows } from './table-data.js'
 import { GenUiChart, type GenUiChartSeries } from './gen-ui-chart.js'
+import { chartSelectionKey } from '@yitom/genui-core'
 import { resolveGenUiValue } from '@yitom/genui-core/expression'
 import { num, rNum, rStr, resolveRows, renderGenUiRichText, renderInlineFormattedText, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
@@ -335,9 +336,12 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
   const [view, setView] = useTableView(id)
   const sort = view?.sort
   const active = sortable && sort && columns.some(c => c.key === sort.key) ? sort : null
-  const shown = useMemo(() => visibleRows(rows, columns, search, active), [rows, columns, search, active])
+  const criteria = useMemo(() => tableFilter(props.filter, columns, scope), [props.filter, columns, scope])
+  const query = JSON.stringify([search, criteria])
+  const showCount = props.search !== undefined || props.filter !== undefined
+  const shown = useMemo(() => visibleRows(rows, columns, search, active, criteria), [rows, columns, search, active, criteria])
   const pageCount = pageSize ? Math.ceil(shown.length / pageSize) : 1
-  const page = view && view.search === search && view.pageSize === pageSize && view.sort === active
+  const page = view && view.query === query && view.pageSize === pageSize && view.sort === active
     ? Math.min(view.page, Math.max(0, pageCount - 1))
     : 0
   const start = page * pageSize
@@ -345,19 +349,19 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
 
   // Persist a clamped page or invalidated sort so it cannot reappear on later patches.
   useEffect(() => {
-    if (view && (view.page !== page || view.sort !== active)) {
-      setView({ page, sort: active, search, pageSize })
+    if (view && (view.page !== page || view.sort !== active || view.query !== query || view.pageSize !== pageSize)) {
+      setView({ page, sort: active, query, pageSize })
     }
-  }, [view, page, active, search, pageSize, setView])
+  }, [view, page, active, query, pageSize, setView])
 
   if (!columns.length && !caption && props.search === undefined) return null
 
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card text-xs" data-testid="gen-ui-table">
-      {(caption || props.search !== undefined) && (
+      {(caption || showCount) && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/60 px-3 py-2.5">
           {caption && <span id={captionId} className="font-semibold text-foreground wrap-anywhere">{caption}</span>}
-          {props.search !== undefined && (
+          {showCount && (
             <span role="status" className="ml-auto text-muted-foreground tabular-nums">{shown.length} / {rows.length} 条</span>
           )}
         </div>
@@ -376,7 +380,7 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
                     {sortable ? (
                       <button type="button"
                         onClick={() => setView({
-                          sort: { key: col.key, dir: dir === 'asc' ? 'desc' : 'asc' }, page: 0, search, pageSize,
+                          sort: { key: col.key, dir: dir === 'asc' ? 'desc' : 'asc' }, page: 0, query, pageSize,
                         })}
                         className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1 rounded-sm align-middle hover:text-primary focus-visible:outline-2 focus-visible:outline-ring">
                         <span className="max-w-40 wrap-anywhere">{col.label}</span>
@@ -420,7 +424,7 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
           <Button type="button" variant="ghost" size="sm" focusableWhenDisabled
             className="px-2 text-xs aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
             aria-controls={tableId} disabled={page === 0}
-            onClick={() => setView({ page: page - 1, sort: active, search, pageSize })}>
+            onClick={() => setView({ page: page - 1, sort: active, query, pageSize })}>
             上一页
           </Button>
           <span role="status" aria-atomic="true" className="text-muted-foreground tabular-nums">
@@ -431,13 +435,13 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
           <Button type="button" variant="ghost" size="sm" focusableWhenDisabled
             className="px-2 text-xs aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
             aria-controls={tableId} disabled={page + 1 >= pageCount}
-            onClick={() => setView({ page: page + 1, sort: active, search, pageSize })}>
+            onClick={() => setView({ page: page + 1, sort: active, query, pageSize })}>
             下一页
           </Button>
         </nav>
       )}
       {!shown.length && (
-        <p className="px-3 py-6 text-center text-muted-foreground">{search && rows.length ? '没有匹配的记录' : '暂无数据'}</p>
+        <p className="px-3 py-6 text-center text-muted-foreground">{(search || criteria.length) && rows.length ? '没有匹配的记录' : '暂无数据'}</p>
       )}
     </div>
   )
@@ -447,6 +451,8 @@ export function ChartComp({ props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
   const data = useMemo(() => resolveRows(props.data, scope), [props.data, scope])
   const series = Array.isArray(props.series) ? (props.series as GenUiChartSeries[]) : undefined
+  const selectionKey = chartSelectionKey(props.selectionKey)
+  const selected = selectionKey ? scope[selectionKey] : null
   const thresholdKey = typeof props.thresholdKey === 'string' ? props.thresholdKey.trim() : ''
   const rawThreshold = thresholdKey && thresholdKey in scope ? scope[thresholdKey] : resolveGenUiValue(props.threshold, scope)
   const thresholdNum = num(rawThreshold, Number.NaN)
@@ -458,6 +464,9 @@ export function ChartComp({ props, runtime }: GenUiComponentProps) {
 
   return (
     <GenUiChart
+      selectedValue={!selectionKey ? undefined : typeof selected === 'string' || typeof selected === 'number'
+        || typeof selected === 'boolean' ? selected : null}
+      onSelectionChange={selectionKey ? value => runtime.setField(selectionKey, value) : undefined}
       chartType={rStr(props.chartType ?? props.kind, scope, 'bar')}
       title={rStr(props.title, scope) || undefined}
       data={data}

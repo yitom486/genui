@@ -114,6 +114,19 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 - `Select` 和 `Checklist` 支持 `required`。多选与清单可指定正整数 `minSelected`、`maxSelected`，仅统计当前选项中的不同选择。
 - 客户端校验用于改善填写体验。宿主仍需按业务约束检查提交内容，包括隐藏字段和按钮附加的数据。
 
+## 用图表筛选明细
+
+从 `0.1.5` 开始，选中图表中的一项即可把对应的 `xKey` 原值写入 `selectionKey` 指定的状态。下面的示例中，选择第一季度只显示 1 月和 2 月，再次点选或按 Esc 恢复全部记录。在放大视图中，聚焦图表时先按 Esc 清除选择，再按 Esc 关闭弹窗。
+
+```jsonl
+{"type":"Chart","props":{"chartType":"donut","title":"季度阅读量","xKey":"quarter","yKey":"pages","selectionKey":"chosenQuarter","data":[{"quarter":"第一季度","pages":730},{"quarter":"第二季度","pages":545}]}}
+{"type":"Table","props":{"caption":"月度明细","columns":["quarter","month","pages"],"filter":{"quarter":"{{chosenQuarter}}"},"rows":[{"quarter":"第一季度","month":"1月","pages":320},{"quarter":"第一季度","month":"2月","pages":410},{"quarter":"第二季度","month":"4月","pages":545}]}}
+```
+
+- 给 `selectionKey` 使用独立的变量名。初始值为 `null`，也可以由 `state` 预选。图表间共享同一个键时，建议为每行使用唯一且稳定的 `xKey` 值。悬停只预览。省略 `selectionKey` 时，读数保存在图表内部。单值仪表盘不参与选取。
+- `filter` 只检查显示列，按原始值和类型匹配。数字 `0` 和布尔值 `false` 是有效条件，`null`、未定义和空字符串表示跳过该列。多个条件需要同时满足，可以叠加 `search`。改变筛选条件后回到第一页，保留排序。若绑定整个对象，记录中的字符串按原文匹配。
+- 水平条形图、堆叠柱状图、雷达图、散点图、热力图、漏斗图、瀑布图和矩形树图均可点按或用 Tab 聚焦读数。方向键逐项移动，Home 和 End 到达首尾。热力图用上下键换行，左右键换列。散点图跳过坐标不完整的点。热力图用破折号标示缺失值。
+
 ## 搜索、排序与分页
 
 从 `0.1.3` 开始，`Table.search` 可以绑定输入框，`Table.rows` 可以绑定状态中的对象数组。示例中的进度列接受 0 到 100 的数字或百分比字符串。
@@ -132,6 +145,6 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 
 ## 在一张卡片中组合组件
 
-网格按自身宽度排列。嵌入图表、表格或另一个容器时，窄屏会优先单列显示。`Stepper` 和 `Tabs` 都可以用左右方向键、Home 和 End 切换。需要在更新时调整 `Accordion.items` 的顺序时，请为每一项提供稳定且唯一的 `id`，并同步调整对应的 `children` 顺序。
+流式接收期间，`Grid` 和 `Stack` 会为 `children` 中已经声明但尚未到达的子项预留位置。每个容器最多保留 12 个空位，流结束后移除未填充的空位。\n\n网格按自身宽度排列。嵌入图表、表格或另一个容器时，窄屏会优先单列显示。`Stepper` 和 `Tabs` 都可以用左右方向键、Home 和 End 切换。需要在更新时调整 `Accordion.items` 的顺序时，请为每一项提供稳定且唯一的 `id`，并同步调整对应的 `children` 顺序。
 
 在浏览器中，自定义渲染器抛出异常时，卡片会在出错组件的位置显示提示，并在数据更新后重试。服务端渲染仍需由宿主处理渲染异常。

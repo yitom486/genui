@@ -46,6 +46,22 @@ assert.match(filtered, /Tea/)
 assert.match(filtered, /50%/)
 assert.doesNotMatch(filtered, /Water/)
 
+const linked = [
+  { state: { chosen: 0 } },
+  { type: 'Chart', props: { kind: 'heatmap', xKey: 'group', selectionKey: 'chosen',
+    series: ['amount'], rows: [{ group: 0, amount: 8 }, { group: 1, amount: 12 }] } },
+  { type: 'Table', props: { filter: { group: '{{chosen}}' },
+    data: [{ group: 0, title: 'Included' }, { group: 1, title: 'Excluded' }] } },
+].map(row => JSON.stringify(row)).join('\n')
+const document = parseGenUiStream(linked, { closed: true })
+assert.ok(document.spec)
+assert.deepEqual(library.validate(document.spec), [])
+const linkedHtml = renderToStaticMarkup(createElement(GenUI, { source: linked, bare: true }))
+assert.match(linkedHtml, /data-chart-type="heatmap"/)
+assert.match(linkedHtml, /aria-valuenow="1"/)
+assert.match(linkedHtml, /Included/)
+assert.doesNotMatch(linkedHtml, /Excluded/)
+
 for (const name of ['chat','chat-core','chat-ui','contracts','chat-session']) {
   assert.throws(() => import.meta.resolve('@yitom/' + name), {code: 'ERR_MODULE_NOT_FOUND'})
 }

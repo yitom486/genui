@@ -1,4 +1,4 @@
-import type { GenUiSpec } from './gen-ui.js'
+import { chartSelectionKey, type GenUiSpec } from './gen-ui.js'
 
 export type GenUiState = Record<string, unknown>
 
@@ -6,6 +6,11 @@ export function collectInitialGenUiState(spec: GenUiSpec): GenUiState {
   const next: GenUiState = { ...(spec.state ?? {}) }
   for (const el of Object.values(spec.elements)) {
     const p = el.props ?? {}
+    if (el.type === 'Chart') {
+      const key = chartSelectionKey(p.selectionKey)
+      if (key && !(key in next)) next[key] = null
+      continue
+    }
     if (el.type === 'ActionChips') {
       const stateKey = typeof p.stateKey === 'string' && p.stateKey.trim() ? p.stateKey.trim() : ''
       if (stateKey && !(stateKey in next) && typeof p.defaultValue === 'string') {

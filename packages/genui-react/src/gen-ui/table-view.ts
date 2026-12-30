@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import type { GenUiSpec } from '@yitom/genui-core'
 import type { TableSort } from './table-data.js'
 
-type TableView = { sort: TableSort | null, page: number, pageSize: number, search: string }
+type TableView = { sort: TableSort | null, page: number, pageSize: number, query: string }
 
 // Tabs unmount their panels. Keep view preferences on the card, outside form and shared state.
 function createViews() {
