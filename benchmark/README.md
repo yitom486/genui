@@ -110,3 +110,24 @@ Qwen 的三次首次成功都来自工具声明，另有一个图表别名被修
 | SmolLM2 短提示 | 21 | 20 | 17 | 17 | 3 | 0 | 3 |
 
 Qwen 的正确结果来自三次工具声明和两次图表纠错。SmolLM2 通过两次对比和一次工具声明。两个模型都没有通过本组动态表单和共享状态任务。短提示需要预先确定组件结构，仍只用于实验。用新版判分器复核每类前三题，短提示组两个模型各通过 4/21，与原记录一致。
+
+### Qwen2.5 3B 配对评测
+
+使用 [Qwen2.5-3B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/blob/7dabda4d13d513e3e842b20f0d435c732f172cbe/qwen2.5-3b-instruct-q4_k_m.gguf)，本地 SHA-256 为 `626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d`。使用 0.1.9 的七类任务，每类前三题，两个提示版本共 42 次离线推理。短提示先运行每类第一题，再续跑至第三题。默认组连续运行，参数同上。
+
+| 提示 | 解析 | 校验 | 渲染 | 首次正确 | 修复挽回 | 最终正确 | 平均输入 / 输出 token | 触及上限 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 默认 | 17 | 13 | 17 | 7 | 0 | 7/21 | 222 / 110 | 2 |
+| 短提示 | 21 | 20 | 21 | 17 | 0 | 17/21 | 84 / 48 | 0 |
+
+短提示在看板、对比、动态表单、共享状态和工具声明上各通过 3/3，步骤通过 2/3，纠错通过 0/3。第一道纠错题把原始标签 D1 和 D2 改成了小写。即使修正图表别名也无法恢复这些原始业务值。默认组通过两道对比、两道表单和三道工具声明。
+
+短提示已知目标组件结构，样本来自同一组模板。只适合作为受控任务参考，不能外推到开放问答。两个进程的前缀缓存与 CPU 负载不同，token 数是推理器统计，不能换算成 API 账单。SDK 保留原有通用提示。
+
+```sh
+export GENUI_LLAMA_DIR=dist/eval
+bun run bench:generate dist/eval/qwen3b.gguf dist/eval/qwen3b-compact.jsonl 1 compact
+bun run bench:generate dist/eval/qwen3b.gguf dist/eval/qwen3b-compact.jsonl 3 compact
+bun run bench:generate dist/eval/qwen3b.gguf dist/eval/qwen3b.jsonl 3 default
+bun run bench:report --per-class=3 dist/eval/qwen3b.jsonl dist/eval/qwen3b-compact.jsonl
+```
