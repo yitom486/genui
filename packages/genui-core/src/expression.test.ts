@@ -31,6 +31,18 @@ describe('gen-ui-expr safe local evaluator', () => {
     }
   })
 
+  it('keeps fallback values outside a cycle and identifies only actual cycle members', () => {
+    const formulas = { safe: 'enabled ? a : 42', next: 'safe + 1', a: 'b + c', b: 'a', c: 'b', used: 'a + 1' }
+    const off = evaluateGenUiComputedDetailed(formulas, { enabled: false })
+    expect(off.scope).toEqual({ enabled: false, safe: 42, next: 43 })
+    expect(off.diagnostics.filter(d => d.code === 'COMPUTED_CYCLE').map(d => d.path).sort())
+      .toEqual(['computed.a', 'computed.b', 'computed.c'])
+    expect(off.diagnostics).toContainEqual(expect.objectContaining({ path: 'computed.used', code: 'MISSING_FIELD' }))
+    const on = evaluateGenUiComputedDetailed(formulas, { enabled: true })
+    expect(on.scope).toEqual({ enabled: true })
+    expect(on.diagnostics).toContainEqual(expect.objectContaining({ path: 'computed.safe', code: 'MISSING_FIELD' }))
+  })
+
   it('omits invalid computed values and isolates dependent keys, cycles and shadowing', () => {
     const result = evaluateGenUiComputedDetailed({
       rate: 'value/base', total: 'rate + 1', a: 'b', b: 'a', broken: '1 +',

@@ -1,5 +1,10 @@
 # GenUI
 
+[打开 Playground 与组件文档](https://yitom486.github.io/genui/) · [示例源码](examples/reading-plan/playground.tsx) · [生成质量评测](benchmark/README.md)
+
+在浏览器选择 33 个组件或 4 个业务案例，直接编辑 JSONL、模拟流式输出、查看输入诊断与交互状态，也可通过 [Chart 示例](https://yitom486.github.io/genui/#Chart) 直达指定组件。源码保存在本页内存中，刷新清空。工具和提交仅作本地演示。运行 `bun run demo` 后打开 `examples/reading-plan/dist/playground.html` 即可离线使用。
+
+
 从流式 JSONL 渲染交互式 React 卡片。协议、表达式、Patch 和共享状态可以独立使用，无需聊天 SDK 或模型服务。
 
 | npm 包 | 用途 |

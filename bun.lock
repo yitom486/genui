@@ -20,14 +20,14 @@
     },
     "packages/genui-core": {
       "name": "@yitom/genui-core",
-      "version": "0.1.8",
+      "version": "0.1.9",
     },
     "packages/genui-react": {
       "name": "@yitom/genui-react",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "dependencies": {
         "@base-ui/react": "^1.10.0",
-        "@yitom/genui-core": "^0.1.8",
+        "@yitom/genui-core": "^0.1.9",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "katex": "^0.16.47",

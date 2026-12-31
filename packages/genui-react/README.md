@@ -79,6 +79,19 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 
 `GenUI` 和 `GenUiSource` 在客户端提交新解析结果后调用 `onParseResult`。它提供应用宿主补丁前的只读快照，包含 `appliedLines`、`elementCount`、`diagnostics`、`spec` 和 `failed`。尚未形成新记录的分片不会重复上报相同快照。用户交互请监听 `onStateChange`，服务端渲染请直接调用 Core。
 
+要检查 Patch 和自动修复后的状态，可在这两个入口使用 `onDiagnostics`。首次提交和诊断变化时会收到 `GenUiSourceDiagnostics`，恢复正常也会通知。回调中可按 `cardId` 替换上次记录。
+
+```tsx
+<GenUI cardId="sales" source={source} patches={patches} autoRepair
+  onTruncation="reject"
+  onDiagnostics={({ cardId, closed, failed, rejected, patchErrors, truncations, repairs }) => {
+    if (closed) console.info(cardId, { failed, rejected, errors: patchErrors.map(e => e.index),
+      incomplete: truncations.length, corrected: repairs.length })
+  }} />
+```
+
+`parseDiagnostics` 和 `failed` 来自原始输入。`patchErrors[].index` 是传入数组中从零开始的下标。无效 Patch 保留上个有效结果，后续 Patch 仍会执行。`truncations` 和 `rejected` 反映最终数据，后续 Patch 补全数据可解除拒绝。`repairs` 记录流闭合后的展示修复。该回调不跟踪用户操作引起的计算变化。
+
 原有聊天集成继续使用 `@yitom/chat-ui/gen-ui` 或 `@yitom/chat/gen-ui`，保留线程上下文与原提交载荷。单独解析协议可使用 `@yitom/genui-core`。
 
 ## 查看图表数据
@@ -200,3 +213,7 @@ export function Preview({ source, streaming }: { source: string; streaming: bool
 流式接收期间，`Grid` 和 `Stack` 会为 `children` 中已经声明但尚未到达的子项预留位置。每个容器最多保留 12 个空位，流结束后移除未填充的空位。\n\n网格按自身宽度排列。嵌入图表、表格或另一个容器时，窄屏会优先单列显示。`Stepper` 和 `Tabs` 都可以用左右方向键、Home 和 End 切换。需要在更新时调整 `Accordion.items` 的顺序时，请为每一项提供稳定且唯一的 `id`，并同步调整对应的 `children` 顺序。
 
 在浏览器中，自定义渲染器抛出异常时，卡片会在出错组件的位置显示提示，并在数据更新后重试。服务端渲染仍需由宿主处理渲染异常。
+
+### 错误恢复
+
+在同一个已挂载的 GenUI 或 GenUiSource 中，原始输入临时无效或因截断拒绝展示时，保留上一张有效卡片的本地字段值。恢复时按卡片、作用域与默认值匹配，仅恢复仍然存在的字段。更换 cardId 或从空串开始新的流式重播时重新初始化。卸载后需要宿主自行持久化，使用 initialState 和 onStateChange。可在 [Playground](https://yitom486.github.io/genui/#Switch) 切换开关，临时破坏 JSON 后撤销，观察开关状态。

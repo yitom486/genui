@@ -135,6 +135,7 @@ export function getGenUiRowTruncation(spec: GenUiSpec, id: string, field: 'data'
 
 export type GenUiDiagnostic = GenUiTruncation | GenUiExpressionDiagnostic | {
   code?: undefined
+  severity?: 'info'
   path: string
   message: string
   hint?: string
@@ -589,6 +590,7 @@ export function normalizeGenUiSpec(raw: unknown, options: GenUiLimitOptions = {}
     }
     warnings.push({
       path: '$',
+      severity: 'info',
       message: '已自动将单根嵌套组件拍平为 elements 映射表',
     })
   }
@@ -674,6 +676,7 @@ export function normalizeGenUiSpec(raw: unknown, options: GenUiLimitOptions = {}
     root = elements.root ? 'root' : Object.keys(elements)[0]!
     warnings.push({
       path: 'root',
+      severity: 'info',
       message: `省略了 root，已自动推断根元素 "${root}"`,
     })
   } else {

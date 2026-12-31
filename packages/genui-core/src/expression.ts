@@ -604,7 +604,7 @@ function compute(
       if (cycleKeys.has(dep)) cycleKeys.add(key)
     }
     visitState.set(key, 2)
-    if (!cycleKeys.has(key)) ordered.push(key)
+    ordered.push(key)
   }
 
   for (const [key] of entries) {
@@ -612,12 +612,25 @@ function compute(
   }
 
   if (issues) {
+    // The legacy traversal also blocks every dependent of a cycle. In strict
+    // mode only reject keys reachable from themselves. A short-circuiting
+    // expression may never read its cyclic dependency. At most 32 keys.
     for (const key of cycleKeys) {
+      const reachable = new Set(depsMap.get(key))
+      for (const dep of reachable) {
+        if (reachable.has(key)) break
+        for (const next of depsMap.get(dep) ?? []) reachable.add(next)
+      }
+      if (!reachable.has(key)) {
+        cycleKeys.delete(key)
+        continue
+      }
       delete scope[key]
       issues.push(diagnostic('computed.' + key, new EvaluationError('COMPUTED_CYCLE')))
     }
   }
   for (const key of ordered) {
+    if (cycleKeys.has(key)) continue
     const tokens = tokenMap.get(key)
     if (!tokens) continue
     try {

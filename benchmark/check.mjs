@@ -32,6 +32,12 @@ for (const task of tasks) {
   assert.equal(score(task, 'bad json\n' + JSON.stringify(example)).final, false, task.id)
   assert.equal(score(task, '{"type":"Text","props":{"content":"unrelated"}}').final, false, task.id)
   if (task.kind === 'dashboard') {
+    const other = { type: 'Metric', props: { label: task.label + '合计', value: 0 } }
+    example.children.unshift(other)
+    assert.equal(score(task, JSON.stringify(example)).final, false, 'conflicting totals')
+    other.visibleWhen = 'false'
+    assert.equal(score(task, JSON.stringify(example)).correct, true, 'hidden metric')
+    example.children.shift()
     example.children[1].props.value++
     assert.equal(score(task, JSON.stringify(example)).final, false, 'incorrect sum')
   }
@@ -44,14 +50,21 @@ for (const task of tasks) {
     assert.equal(score(task, JSON.stringify(example)).correct, false, 'wrong record number')
   }
   if (task.kind === 'shared') {
+    example.props.value = '{{(' + task.key + ' || 1) * ' + task.a + '}}'
+    assert.equal(score(task, JSON.stringify(example)).correct, false, 'zero quantity')
     example.props.value = task.a * 2
     assert.equal(score(task, JSON.stringify(example)).correct, false, 'static shared value')
   }
   if (task.kind === 'tool') {
+    const wrong = { ...example, props: { ...example.props, toolArgs: { id: task.a + 1 } } }
+    const buttons = { type: 'Stack', children: [wrong, example] }
+    assert.equal(score(task, JSON.stringify(buttons)).final, false, 'conflicting tool calls')
     example.props.toolArgs.extra = true
     assert.equal(score(task, JSON.stringify(example)).final, false, 'unexpected tool argument')
   }
   if (task.kind === 'form') {
+    example.children[1].props.value = '{{min(' + task.key + ', 99) * ' + task.b + '}}'
+    assert.equal(score(task, JSON.stringify(example)).correct, false, 'wrong total at maximum')
     example.children[1].props.value = task.a * task.b
     assert.equal(score(task, JSON.stringify(example)).correct, false, 'static total')
   }

@@ -16,6 +16,8 @@ function check(task, spec) {
     const result = evaluateGenUiComputedDetailed(spec.computed, { ...initial, ...patch })
     if (result.diagnostics.length || library.validate(spec, result.scope).length) return
     const seen = new Set()
+    // Preserve visible siblings of the same type. An extra wrong button or
+    // total must not disappear behind the last, correct one.
     const components = new Map()
     function visit(id) {
       if (seen.has(id)) return
@@ -23,23 +25,29 @@ function check(task, spec) {
       const el = spec.elements[id]
       const props = el?.props ?? {}
       if (!el || !evaluateGenUiCondition(el.visibleWhen ?? props.visibleWhen, result.scope)) return
-      components.set(el.type, { ...props, nodes: el.children })
+      const entries = components.get(el.type) ?? []
+      entries.push({ ...props, nodes: el.children })
+      components.set(el.type, entries)
       el.children?.forEach(visit)
     }
     visit(spec.root)
-    const metric = components.get('Metric')
-    return { components, value: resolveGenUiValue(metric?.value, result.scope) }
+    const get = name => {
+      const matches = components.get(name)
+      return matches?.length === 1 ? matches[0] : undefined
+    }
+    return { get, value: resolveGenUiValue(get('Metric')?.value, result.scope) }
   }
   const current = read(kind === 'shared' ? { [key]: 2 } : {})
   if (!current) return false
-  const get = name => current.components.get(name)
+  const { get } = current
   if (kind === 'form') {
     const slider = get('Slider')
     return slider?.id === key && slider.min === 1 && slider.max === 100 && (slider.step ?? 1) === 1 &&
-      initial[key] === a && equal(current.value, a*b) && equal(read({ [key]: a+1 })?.value, (a+1)*b)
+      initial[key] === a && equal(current.value, a*b) &&
+      [1, a+1, 100].every(qty => equal(read({ [key]: qty })?.value, qty*b))
   }
   if (kind === 'shared') return spec.sharedScope === scope && !Object.hasOwn(initial, key) &&
-    equal(current.value, 2*a) && equal(read({ [key]: 5 })?.value, 5*a)
+    equal(current.value, 2*a) && [0, 5, 10].every(qty => equal(read({ [key]: qty })?.value, qty*a))
   if (kind === 'tool') {
     const p = get('Button')
     return p?.action === 'callTool' && p.label === '查询' && p.toolName === 'lookup' &&

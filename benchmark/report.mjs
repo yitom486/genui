@@ -4,10 +4,12 @@ import { score } from './score.mjs'
 
 const inputs = process.argv.slice(2)
 const limit = inputs[0]?.startsWith('--per-class=') ? Number(inputs.shift().split('=')[1]) : 30
-if (!inputs.length || !Number.isSafeInteger(limit) || limit < 1) {
-  throw Error('Usage: node benchmark/report.mjs [--per-class=N] run.jsonl [...]')
+const start = inputs[0]?.startsWith('--from=') ? Number(inputs.shift().split('=')[1]) : 1
+if (!inputs.length || !Number.isSafeInteger(limit) || !Number.isSafeInteger(start) || start < 1 || start > limit || start > 30) {
+  throw Error('Usage: node benchmark/report.mjs [--per-class=N] [--from=M] run.jsonl [...]')
 }
-const cases = tasks.filter(task => task.n <= limit)
+const inRange = task => task.n >= start && task.n <= limit
+const cases = tasks.filter(inRange)
 for (const file of inputs) {
   const seen = new Set()
   let model, profile
@@ -20,7 +22,7 @@ for (const file of inputs) {
     profile ??= row.profile ?? 'default'
     if (model !== row.model || profile !== (row.profile ?? 'default')) throw Error('Mixed model outputs or prompts')
     seen.add(row.id)
-    if (task.n <= limit) rows.push({ ...row, ...score(task, row.text), kind: task.kind })
+    if (inRange(task)) rows.push({ ...row, ...score(task, row.text), kind: task.kind })
   }
   const summary = {}
   for (const kind of [...new Set(rows.map(r => r.kind)), 'all']) {

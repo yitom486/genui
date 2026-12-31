@@ -25,6 +25,11 @@ bun run bench:report dist/eval/qwen.jsonl dist/eval/smol.jsonl
 bun run bench:generate dist/eval/qwen.gguf dist/eval/qwen-compact.jsonl 3 compact
 bun run bench:report --per-class=3 dist/eval/qwen.jsonl dist/eval/qwen-compact.jsonl
 
+# 续跑至每类第六题，单独报告第四至六题（含起止编号）
+bun run bench:generate dist/eval/qwen.gguf dist/eval/qwen-compact.jsonl 6 compact
+bun run bench:generate dist/eval/smol.gguf dist/eval/smol-compact.jsonl 6 compact
+bun run bench:report --per-class=6 --from=4 dist/eval/qwen.jsonl dist/eval/smol.jsonl dist/eval/qwen-compact.jsonl dist/eval/smol-compact.jsonl
+
 # 独立的 50 组件连续输出测试
 bun run bench:series dist/eval/qwen.gguf
 ```
@@ -41,15 +46,15 @@ bun run bench:series dist/eval/qwen.gguf
 |---|---:|---|
 | 数据看板 | 30 | 柱状图键名、两天数据、总和及标签 |
 | 方案对比 | 20 | A、B 方案标签和唯一对比行的名称、左右值 |
-| 表单 | 25 | 滑块范围、步长、初值和两次取值的总价 |
+| 表单 | 25 | 滑块范围、步长、默认数量、默认数量加一及上下限的总价 |
 | 步骤 | 15 | 步骤顺序、内容和末步编号 |
-| 共享状态 | 15 | 作用域、无本地初值和两组外部输入的结果 |
+| 共享状态 | 15 | 作用域、无本地初值和数量 0、2、5、10 的结果 |
 | 工具 | 15 | 按钮、名称和精确参数，仅检查声明 |
 | 纠错 | 30 | 修正图表类型及大小写并保留源数据 |
 
 [判分器](score.mjs)移除一层完整代码围栏，使用 Core 闭合解析，拒绝截断和行级错误。单根拍平等兼容归一化允许通过。`parsed` 计可解析题数，`valid` 计详细求值与组件校验都无诊断的题数，`rendered` 计服务端渲染有卡片字段和非空文本的题数。后两项独立统计。文字判定可能漏掉纯图形卡片。
 
-`correct` 要求校验、渲染和指定字段断言同时通过。断言只覆盖明列的字段，不衡量可读性和审美。动态结果用两组状态核验，无法证明任意输入都正确。每份可解析结果仅尝试一次 `repairGenUiSpec`。首次失败后转为正确计入 `recovered`，修复后总通过数为 `final`。无法解析的 JSON 不进入组件修复。
+`correct` 要求校验、渲染和指定字段断言同时通过。断言只覆盖明列的字段，不衡量可读性和审美。从 0.1.9 起，指定的组件类型须在可见树中各有一个，避免后面的正确结果覆盖前面的错误值。动态结果用四组状态核验，无法证明任意输入都正确。每份可解析结果仅尝试一次 `repairGenUiSpec`。首次失败后转为正确计入 `recovered`，修复后总通过数为 `final`。无法解析的 JSON 不进入组件修复。
 
 计时和 token 列取有效样本的算术平均值。`capped` 统计命中输出上限的题数。`firstParsedMs` 记录原始流第一次产出预览 spec 的时间，可能只是部分内容。无预览的题目不参与均值，分母见 `firstParsedSamples`。本地 token 计数来自推理器实际处理量，受缓存影响。未测 OpenUI 对照或供应商计费。
 
@@ -92,3 +97,16 @@ Qwen 的三次首次成功都来自工具声明，另有一个图表别名被修
 [连续测试](series.mjs)使用单独的简短提示，要求从 t1 到 t50 每行生成一条带编号的 Text。输出上限为 2,800 token。两个模型都自行停止，只给出了第一条记录。Qwen 输出 1 行，严格按行通过 1/50。SmolLM2 把第一个对象排成 7 行，严格按行通过 0/50。两次输出均可归一化为一个组件。另用确定性参考流验证浏览器 DOM 中 50 条记录的文本和顺序。
 
 从开始推理到 Chrome 卡片字段出现非空可见文字，Qwen 约 5,363 ms，SmolLM2 约 7,997 ms。每个模型仅一次，均在输出结束后首次显示。检查经过两次动画帧回调，包含浏览器通信和调度开销，不含模型加载。测试期间有其他 CPU 负载，时间只供复现实验参考。
+
+## 0.1.9 候选版复核
+
+沿用上述模型、量化和参数。每类取第 4 至 6 题，独立于先前短提示的前三题。默认组复用原始输出，短提示组新增 42 次本地推理。两组均使用本版判分器。短提示与默认提示使用相同任务编号，模板与原评测相同。两模型同时运行，未比较延迟。
+
+| 模型与提示 | 题数 | 解析 | 校验 | 渲染 | 首次正确 | 修复挽回 | 最终正确 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen 默认 | 21 | 16 | 11 | 16 | 0 | 0 | 0 |
+| Qwen 短提示 | 21 | 16 | 9 | 16 | 3 | 2 | 5 |
+| SmolLM2 默认 | 21 | 11 | 6 | 10 | 0 | 0 | 0 |
+| SmolLM2 短提示 | 21 | 20 | 17 | 17 | 3 | 0 | 3 |
+
+Qwen 的正确结果来自三次工具声明和两次图表纠错。SmolLM2 通过两次对比和一次工具声明。两个模型都没有通过本组动态表单和共享状态任务。短提示需要预先确定组件结构，仍只用于实验。用新版判分器复核每类前三题，短提示组两个模型各通过 4/21，与原记录一致。

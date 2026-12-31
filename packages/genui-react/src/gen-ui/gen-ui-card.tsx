@@ -1,4 +1,5 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Component, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { RecoveryContext, recoverFields } from '../recovery.js'
 import { LayoutGrid, PanelRightOpen } from 'lucide-react'
 import {
   GEN_UI_MAX_SUBMIT_BYTES,
@@ -246,7 +247,12 @@ function GenUiCardInstance({
   externalInitialStateRef.current = externalInitialState
   const mergedInitialStateRef = useRef(mergedInitialState)
   mergedInitialStateRef.current = mergedInitialState
-  const [state, setState] = useState<GenUiState>(mergedInitialState)
+  const recovery = useContext(RecoveryContext)
+  const [state, setState] = useState<GenUiState>(() =>
+    recoverFields(recovery?.current, result.id, result.spec.sharedScope, mergedInitialState))
+  useLayoutEffect(() => {
+    if (recovery) recovery.current = { id: result.id, scope: result.spec.sharedScope, defaults: mergedInitialState, state }
+  }, [recovery, result.id, result.spec.sharedScope, mergedInitialState, state])
   const tableViews = useCardTableViews(result.spec.elements)
   const scopeStore = useGenUiScope()
   const sharedScopeName = result.spec.sharedScope?.trim() || undefined

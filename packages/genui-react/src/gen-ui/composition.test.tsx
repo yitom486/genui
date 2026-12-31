@@ -263,3 +263,76 @@ it('opts into a full-width trend for a featured total and retains the default co
   render()
   expect(trend()?.classList.contains('max-w-36')).toBe(true)
 })
+
+it('reports rejected, repaired and recovered snapshots without replaying identical diagnostics', () => {
+  const report = vi.fn()
+  const source = JSON.stringify({ id: 'plot', type: 'Chart', props: {
+    chartType: 'doughnut', data: Array.from({ length: 501 }, (_, i) => ({ x: String(i), y: i })),
+  } })
+  const remove = { removeElements: ['plot'] }
+  const envelope = { schemaVersion: 1, kind: 'gen-ui-patch', targetId: 'card' } as const
+  const apply = (fixed: boolean) => act(() => root.render(<GenUI cardId="card" source={source} bare
+    autoRepair onTruncation="reject" onDiagnostics={d => report(d)} patches={[
+      { ...envelope, targetId: 'other', patch: remove },
+      ...(!fixed ? [{ ...envelope, patch: remove }] : []),
+      { ...envelope, patch: fixed
+        ? { upsertElements: { plot: { type: 'Text', props: { content: '已更新' } } } }
+        : { title: '调整' } },
+    ]} />))
+  apply(false)
+  expect(report.mock.calls[0][0]).toMatchObject({
+    cardId: 'card', closed: true, rejected: true, failed: false,
+    truncations: [{ originalCount: 501 }], repairs: [{ after: 'donut' }],
+    patchErrors: [{ index: 1, message: expect.any(String) }],
+  })
+  apply(false)
+  expect(report).toHaveBeenCalledTimes(1)
+  apply(true)
+  expect(node.textContent).toContain('已更新')
+  expect(report.mock.calls[1][0]).toMatchObject({ rejected: false, truncations: [], repairs: [], patchErrors: [] })
+})
+
+it('keeps the last good update when a patch fails and reports recovery as the stream closes', () => {
+  const report = vi.fn()
+  const source = JSON.stringify({ id: 'line', type: 'Text', props: { content: '原文' } }) + '\n'
+  const render = (streaming: boolean, broken: boolean) => act(() => root.render(
+    <GenUI cardId="text" source={source} bare streaming={streaming} onDiagnostics={report}
+      patches={broken ? [
+        { schemaVersion: 1, kind: 'gen-ui-patch', targetId: 'text', patch: { removeElements: ['line'] } },
+        { schemaVersion: 1, kind: 'gen-ui-patch', targetId: 'text', patch: {
+          upsertElements: { line: { type: 'Text', props: { content: '后续更新' } } },
+        } },
+      ] : []} />,
+  ))
+  render(true, true)
+  expect(node.textContent).toContain('后续更新')
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({
+    closed: false, patchErrors: [expect.objectContaining({ index: 0 })],
+  }))
+  render(false, false)
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ closed: true, patchErrors: [] }))
+  expect(node.textContent).toContain('原文')
+})
+
+it('recovers choices across invalid input and rejection without leaking to another card', () => {
+  const change = vi.fn()
+  const input = (value = false) => JSON.stringify({ type: 'Switch', props: { id: 'ready', label: '继续', defaultValue: value } })
+  const render = (source: string, cardId = 'a') => act(() => root.render(
+    <GenUI cardId={cardId} source={source} onStateChange={change} onTruncation="reject" bare />,
+  ))
+  const toggle = () => node.querySelector<HTMLButtonElement>('[role=switch]')
+  render(input())
+  act(() => toggle()!.click())
+  for (const broken of ['{', JSON.stringify({ type: 'Text', props: { content: 'x'.repeat(8001) } })]) {
+    render(broken)
+    expect(toggle()).toBeNull()
+    render(input())
+    expect(toggle()?.getAttribute('aria-checked')).toBe('true')
+  }
+  expect(change).toHaveBeenCalledTimes(1)
+  render(input(), 'b')
+  expect(toggle()?.getAttribute('aria-checked')).toBe('false')
+  render('{', 'b')
+  render(input(true), 'b')
+  expect(toggle()?.getAttribute('aria-checked')).toBe('true')
+})
