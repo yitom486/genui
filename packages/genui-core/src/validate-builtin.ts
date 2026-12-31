@@ -1,3 +1,4 @@
+import { readActionSteps } from './actions.js'
 import { panelField } from './panel-content.js'
 import { resolveGenUiValue } from './expression.js'
 import { chartSelectionKey, GEN_UI_CHART_TYPES, isPlainGenUiObject, type GenUiDiagnostic, type GenUiElement } from './gen-ui.js'
@@ -9,6 +10,10 @@ const charts = new Set(GEN_UI_CHART_TYPES.map(canonical))
 export function validateBuiltin({ type, props: p, children }: GenUiElement, path: string, state: Record<string, unknown>) {
   const issues: GenUiDiagnostic[] = []
   if (!p) return issues
+  if (type === 'Button' && Object.hasOwn(p, 'actions')) {
+    const steps = readActionSteps(p, path + '.props.actions')
+    if (!Array.isArray(steps)) issues.push(steps)
+  }
   function warn(key: string, message: string, hint: string) {
     issues.push({ path: path + '.props.' + key, message, hint })
   }

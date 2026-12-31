@@ -1,4 +1,5 @@
 import { evaluateGenUiComputedDetailed, evaluateGenUiExprDetailed, resolveGenUiValue } from './expression.js'
+import { resolveGenUiMetric } from './metric.js'
 import { validateBuiltin } from './validate-builtin.js'
 import { collectInitialGenUiState } from './initial-state.js'
 import {
@@ -149,6 +150,9 @@ export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): 
         })
         if (builtins.has(element.type)) {
           issues.push(...validateBuiltin(element, path, resolvedState))
+          if (element.type === 'Metric' && element.props?.aggregate !== undefined) {
+            issues.push(...resolveGenUiMetric(spec, id, resolvedState).diagnostics)
+          }
           continue
         }
         if (!Object.hasOwn(definitions, element.type)) {

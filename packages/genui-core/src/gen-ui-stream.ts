@@ -1,3 +1,4 @@
+import { parseCompactRow } from './compact.js'
 import { expandPanels, panelField, withoutChildren } from './panel-content.js'
 import { previousCounts, propsPath, under, type GenUiTruncation, type GenUiLimitOptions } from './data-limits.js'
 import {
@@ -15,6 +16,7 @@ import {
   type GenUiDiagnostic,
   type GenUiElement,
   type GenUiSpec,
+  type GenUiStreamFormat,
 } from './gen-ui.js'
 import {
   PRESENT_MAX_TEXT_CHARS,
@@ -38,6 +40,8 @@ export interface GenUiStreamResult {
 }
 
 export interface ParseGenUiStreamOptions extends GenUiLimitOptions {
+  /** Accept compact component tuples in addition to standard JSONL records. */
+  format?: GenUiStreamFormat
   closed?: boolean
   defaultTitle?: string
 }
@@ -184,6 +188,7 @@ function extractJsonObjectRecords(
   closed: boolean,
   diagnostics: GenUiDiagnostic[],
   lineOffset: number,
+  format?: GenUiStreamFormat,
 ) {
   const records: ExtractedJsonObjectRecord[] = []
   let idx = 0
@@ -195,7 +200,8 @@ function extractJsonObjectRecords(
       continue
     }
 
-    const singleParsed = tryParseJsonObject(lineText)
+    const singleParsed = format === 'compact' && lineText.startsWith('[')
+      ? parseCompactRow(lineText) : tryParseJsonObject(lineText)
     if (singleParsed) {
       records.push({ lineNo: lineOffset + idx + 1, value: singleParsed })
       idx += 1
@@ -336,14 +342,15 @@ export function parseGenUiStream(
   if (whole) return whole
   const doc = createDocument(defaultTitle)
   const end = closed ? raw.length : raw.lastIndexOf('\n') + 1
-  applyLines(doc, raw.slice(0, end), closed)
+  applyLines(doc, raw.slice(0, end), closed, opts.format)
   return snapshot(doc, closed, opts)
 }
 
-function parseWhole(trimmed: string, defaultTitle: string, closed: boolean, options: GenUiLimitOptions): GenUiStreamResult | undefined {
+function parseWhole(trimmed: string, defaultTitle: string, closed: boolean, options: ParseGenUiStreamOptions): GenUiStreamResult | undefined {
   // 整块 JSON 兜底：若整体本身就是一个合法的完整 Spec/Envelope JSON 对象（常见于未按行改写的模型或美化多行 JSON）
-  if (trimmed.startsWith('{')) {
-    const whole = tryParseJsonObject(trimmed)
+  const tuple = closed && options.format === 'compact' && trimmed.startsWith('[') && !trimmed.includes('\n')
+  if (tuple || trimmed.startsWith('{')) {
+    const whole = tuple ? parseCompactRow(trimmed) : tryParseJsonObject(trimmed)
     if (
       whole &&
       (isPlainGenUiObject(whole.elements) ||
@@ -475,11 +482,11 @@ function writeElement(
   return true
 }
 
-function applyLines(doc: StreamDocument, input: string, closed: boolean) {
+function applyLines(doc: StreamDocument, input: string, closed: boolean, format?: GenUiStreamFormat) {
   const { meta: acc, state, computed, diagnostics } = doc
   const lines = input.match(/[^\n]*\n|[^\n]+$/g) ?? []
   const previousErrors = doc.syntax.length
-  const { records, consumed } = extractJsonObjectRecords(lines, closed, doc.syntax, doc.lineCount)
+  const { records, consumed } = extractJsonObjectRecords(lines, closed, doc.syntax, doc.lineCount, format)
   // Only commit complete objects. Keep a multiline tail available for the next chunk.
   for (let i = 0; i < consumed; i++) doc.offset += lines[i]!.length
   doc.lineCount += consumed
@@ -770,7 +777,7 @@ export function createGenUiStreamParser(options: Omit<ParseGenUiStreamOptions, '
       if (doc.appliedLines >= 2 && doc.syntax.length === 0) {
         const tail = next.slice(doc.offset)
         if (!result?.spec || tail.trim()) {
-          applyLines(doc, tail, true)
+          applyLines(doc, tail, true, options.format)
           result = snapshot(doc, true, options)
         }
       } else {
@@ -793,7 +800,7 @@ export function createGenUiStreamParser(options: Omit<ParseGenUiStreamOptions, '
         return result
       }
     }
-    const changed = applyLines(doc, preview.slice(doc.offset), false)
+    const changed = applyLines(doc, preview.slice(doc.offset), false, options.format)
     if (!changed && result) return result
     // Whitespace and partial objects never decide the format. An oversized pretty-printed
     // envelope may also outlive the line scanner's recovery limit.

@@ -32,6 +32,31 @@ for (const task of tasks) {
   assert.equal(score(task, 'bad json\n' + JSON.stringify(example)).final, false, task.id)
   assert.equal(score(task, '{"type":"Text","props":{"content":"unrelated"}}').final, false, task.id)
   if (task.kind === 'dashboard') {
+    const chart = { id: 'plot', ...example.children[0] }
+    const props = { label: task.label + '合计', aggregate: { source: 'plot', op: 'sum', key: 'value' } }
+    const source = () => JSON.stringify(chart) + '\n' + JSON.stringify({ type: 'Metric', props })
+    assert.equal(score(task, source()).correct, true, 'derived total')
+    const tuple = () => JSON.stringify(['Chart', chart.props, 'plot']) + '\n' + JSON.stringify(['Metric', props])
+    assert.equal(score(task, tuple()).parsed, false, 'compact requires opt-in')
+    assert.equal(score(task, tuple(), { format: 'compact' }).correct, true, 'compact derived total')
+    props.value = task.a + task.b + 1
+    assert.equal(score(task, source()).correct, false, 'conflicting declared total')
+    assert.equal(score(task, tuple(), { format: 'compact' }).correct, false, 'compact conflicting total')
+    delete props.value
+    chart.props.data[0].value++
+    assert.equal(score(task, source()).correct, false, 'wrong source rows')
+    chart.props.data[0].value--
+  }
+  if (task.kind === 'comparison') {
+    const result = score(task, JSON.stringify(example).slice(0, -1))
+    assert.equal(result.parsed, false, 'raw parse still fails')
+    assert.equal(result.recovered, true, 'missing outer brace')
+    assert.equal(result.final, true)
+  }
+  if (task.kind === 'tool') {
+    assert.equal(score(task, JSON.stringify(example).slice(0, -1)).final, false, 'no action recovery')
+  }
+  if (task.kind === 'dashboard') {
     const other = { type: 'Metric', props: { label: task.label + '合计', value: 0 } }
     example.children.unshift(other)
     assert.equal(score(task, JSON.stringify(example)).final, false, 'conflicting totals')

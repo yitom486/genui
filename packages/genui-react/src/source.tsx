@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import {
-  applyPresentGenUiPatch, createGenUiStreamParser, rejectsGenUiTruncation, repairGenUiSpec, type GenUiStreamResult, toInlinePresentGenUi, type PresentGenUi,
+  applyPresentGenUiPatch, createGenUiStreamParser, parseGenUiStream, repairGenUiSource,
+  rejectsGenUiTruncation, repairGenUiSpec, type GenUiStreamResult, type GenUiStreamFormat, toInlinePresentGenUi, type PresentGenUi,
   type GenUiTruncation, type GenUiRepair, type GenUiDiagnostic,
   type PresentGenUiPatchEnvelope, type GenUiChrome, type GenUiLimitOptions,
 } from '@yitom/genui-core'
@@ -26,8 +27,9 @@ export interface GenUiSourceDiagnostics {
 export interface GenUiSourceProps extends GenUiLimitOptions {
   cardId: string
   raw: string
+  format?: GenUiStreamFormat
   closed: boolean
-  /** Apply conservative display repairs after the stream closes and patches are applied. */
+  /** On close, repair final display delimiters before patches, then repair display properties. */
   autoRepair?: boolean
   patches?: readonly PresentGenUiPatchEnvelope[]
   chrome?: GenUiChrome
@@ -42,7 +44,7 @@ export interface GenUiSourceProps extends GenUiLimitOptions {
 
 /** Render a fenced body after the host has removed its transport framing. */
 export function GenUiSource({
-  cardId, raw, closed, autoRepair, patches, chrome, bare, className, onParseResult, onDiagnostics, children, onArrayTruncation, onTruncation,
+  cardId, raw, closed, format, autoRepair, patches, chrome, bare, className, onParseResult, onDiagnostics, children, onArrayTruncation, onTruncation,
 }: GenUiSourceProps) {
   // Supply cumulative input, never append deltas in render. React can replay or abandon renders.
   const checkpoint = useMemo<{ current?: CardCheckpoint }>(() => ({}), [cardId])
@@ -52,7 +54,7 @@ export function GenUiSource({
   useEffect(() => {
     if (replay) checkpoint.current = undefined
   }, [replay, checkpoint])
-  const parser = useMemo(() => createGenUiStreamParser(), [cardId])
+  const parser = useMemo(() => createGenUiStreamParser({ format }), [cardId, format])
   const parsed = useMemo(() => parser.update(raw, { closed }), [parser, raw, closed])
   const lastReported = useRef<GenUiStreamResult | null>(null)
   useEffect(() => {
@@ -61,9 +63,24 @@ export function GenUiSource({
     onParseResult(parsed)
   }, [onParseResult, parsed])
 
+  // Keep onParseResult and parseDiagnostics faithful to the original transport.
+  const broken = closed && autoRepair && parsed.diagnostics.some(issue => issue.path.startsWith('line:')) ? raw : undefined
+  const recovered = useMemo(() => {
+    if (broken) {
+      const candidate = repairGenUiSource(broken, { format })
+      if (candidate.repairs.length) {
+        const result = parseGenUiStream(candidate.source, { closed: true, format })
+        if (result.spec && !result.diagnostics.some(issue => issue.path.startsWith('line:'))) {
+          return { result, repairs: candidate.repairs }
+        }
+      }
+    }
+    return { result: parsed, repairs: [] }
+  }, [parsed, broken, format])
+
   const relevantPatches = patches?.some(patch => patch.targetId === cardId) ? patches : undefined
   const { present, repairs, patchErrors } = useMemo(() => {
-    let cur = toInlinePresentGenUi(cardId, parsed)
+    let cur = toInlinePresentGenUi(cardId, recovered.result)
     const patchErrors: GenUiSourceDiagnostics['patchErrors'][number][] = []
     if (!cur) return { present: cur, repairs: [], patchErrors }
     for (const [index, patchEnv] of (relevantPatches ?? []).entries()) {
@@ -74,8 +91,8 @@ export function GenUiSource({
     }
     if (!autoRepair || !closed) return { present: cur, repairs: [], patchErrors }
     const { spec, repairs } = repairGenUiSpec(cur.spec)
-    return { present: spec === cur.spec ? cur : { ...cur, spec }, repairs, patchErrors }
-  }, [cardId, parsed, relevantPatches, autoRepair, closed])
+    return { present: spec === cur.spec ? cur : { ...cur, spec }, repairs: [...recovered.repairs, ...repairs], patchErrors }
+  }, [cardId, recovered, relevantPatches, autoRepair, closed])
 
   // Evaluate the final snapshot so a later patch can supply complete data.
   const truncations = present?.spec.truncations
@@ -87,7 +104,7 @@ export function GenUiSource({
       return
     }
     const snapshot: GenUiSourceDiagnostics = {
-      cardId, closed, failed: parsed.failed, rejected, parseDiagnostics: parsed.diagnostics,
+      cardId, closed, failed: recovered.result.failed, rejected, parseDiagnostics: parsed.diagnostics,
       truncations: truncations ?? [], repairs, patchErrors,
     }
     // Hosts may recreate callbacks and patch arrays in response to this event.
@@ -95,9 +112,9 @@ export function GenUiSource({
     if (signature === lastDiagnostics.current) return
     lastDiagnostics.current = signature
     onDiagnostics(snapshot)
-  }, [cardId, closed, parsed, rejected, truncations, repairs, patchErrors, onDiagnostics])
+  }, [cardId, closed, parsed, recovered, rejected, truncations, repairs, patchErrors, onDiagnostics])
 
-  if (parsed.failed || rejected) {
+  if (recovered.result.failed || rejected) {
     return (
       <div
         role="status"
@@ -161,10 +178,11 @@ export function GenUiSource({
 
 export interface GenUIProps extends Omit<GenUiCardProps, 'result'>, GenUiLimitOptions {
   source: string
+  format?: GenUiStreamFormat
   onParseResult?: GenUiSourceProps['onParseResult']
   onDiagnostics?: GenUiSourceProps['onDiagnostics']
   cardId?: string
-  /** Apply conservative display repairs after the stream closes and patches are applied. */
+  /** On close, repair final display delimiters before patches, then repair display properties. */
   autoRepair?: boolean
   patches?: readonly PresentGenUiPatchEnvelope[]
 }
@@ -172,10 +190,10 @@ export interface GenUIProps extends Omit<GenUiCardProps, 'result'>, GenUiLimitOp
 const PreviewCard = memo(GenUiCard)
 
 /** A running stream is inert. Pass the accumulated JSONL source on each update. */
-export function GenUI({ source, cardId, autoRepair, patches, onParseResult, onDiagnostics, onArrayTruncation, onTruncation, streaming = false, ...props }: GenUIProps) {
+export function GenUI({ source, format, cardId, autoRepair, patches, onParseResult, onDiagnostics, onArrayTruncation, onTruncation, streaming = false, ...props }: GenUIProps) {
   const fallbackId = useId()
   return (
-    <GenUiSource cardId={cardId ?? fallbackId} raw={source} closed={!streaming}
+    <GenUiSource cardId={cardId ?? fallbackId} raw={source} format={format} closed={!streaming}
       onArrayTruncation={onArrayTruncation} onTruncation={onTruncation}
       autoRepair={autoRepair} patches={patches} onParseResult={onParseResult} onDiagnostics={onDiagnostics}
       chrome={props.chrome} bare={props.bare} className={props.className}>

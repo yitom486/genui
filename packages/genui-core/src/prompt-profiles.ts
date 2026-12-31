@@ -1,4 +1,4 @@
-import type { GenUiBuiltinType, GenUiSpec } from './gen-ui.js'
+import type { GenUiBuiltinType, GenUiElement, GenUiSpec } from './gen-ui.js'
 
 interface Profile {
   types: GenUiBuiltinType[]
@@ -9,7 +9,7 @@ interface Profile {
 const profiles = {
   dashboard: {
     types: ['Grid', 'Metric', 'Progress', 'Chart', 'Table', 'Segmented', 'Tabs'],
-    guidance: '先列关键数值，再给趋势和明细。2–4 个同级指标用等列 Grid，主图配一个指标可用 columns=3、spans=[2,1]。主指标设 featured=true，sparkline 与指标使用同一口径。时间趋势选 line，分类比较选 bar，长标签选 horizontalBar。xKey 和 series[].key 必须与数据列同名。只有提供数据时才绘图。',
+    guidance: '先列关键数值，再给趋势和明细。2–4 个同级指标用等列 Grid，主图配一个指标可用 columns=3、spans=[2,1]。主指标设 featured=true，sparkline 与指标使用同一口径。时间趋势选 line，分类比较选 bar，长标签选 horizontalBar。xKey 和 series[].key 必须与数据列同名。只有提供数据时才绘图。保留原始行、键名和大小写。统计指标用 aggregate 引用明细，除 count 外须写 key，省略 value 和 valueFrom，不要手算。',
     example: {
       title: '本周阅读', root: 'layout', elements: {
         layout: { type: 'Grid', props: { columns: 3, spans: [2, 1] }, children: ['days', 'total'] },
@@ -17,7 +17,7 @@ const profiles = {
           title: '每日阅读', chartType: 'bar', xKey: 'day', unit: '页', series: [{ key: 'pages', label: '页数' }],
           data: [{ day: '周一', pages: 15 }, { day: '周二', pages: 24 }, { day: '周三', pages: 18 }, { day: '周四', pages: 30 }],
         } },
-        total: { type: 'Metric', props: { label: '本周累计', value: '87 页', featured: true, hint: '周一至周四，日均 21.75 页', sparkline: [15, 39, 57, 87] } },
+        total: { type: 'Metric', props: { label: '本周累计', unit: ' 页', aggregate: { source: 'days', op: 'sum', key: 'pages' }, featured: true } },
       },
     },
   },
@@ -61,14 +61,54 @@ const profiles = {
   },
 } satisfies Record<string, Profile>
 
+export type GenUiStreamFormat = 'jsonl' | 'compact'
+
+type ExampleRow = GenUiElement & { id?: string }
+
+// Small models can copy one complete task shape without a component catalogue.
+const briefExamples: Record<keyof typeof profiles, ExampleRow[]> = {
+  dashboard: [
+    { id: 'plot', type: 'Chart', props: {
+      chartType: 'bar', xKey: 'day', yKey: 'value', data: [{ day: 'X', value: 2 }, { day: 'Y', value: 3 }],
+    } },
+    { type: 'Metric', props: { label: '件数合计', aggregate: { source: 'plot', op: 'sum', key: 'value' } } },
+  ],
+  comparison: [{ type: 'Compare', props: {
+    leftLabel: 'A', rightLabel: 'B', items: [{ aspect: '重量', left: 2, right: 3 }],
+  } }],
+  form: [
+    { type: 'Slider', props: { id: 'amount', min: 1, max: 100, defaultValue: 2, step: 1 } },
+    { type: 'Metric', props: { label: '总价', value: '{{amount * 3}}' } },
+  ],
+  guide: [{ type: 'Stepper', props: { steps: [
+    { title: '准备', content: '准备画笔' }, { title: '作画', content: '画一只猫' }, { title: '归档', content: '保存作品' },
+  ] } }],
+}
+
+function serializeRow(row: ExampleRow, format?: GenUiStreamFormat) {
+  if (format !== 'compact') return JSON.stringify(row)
+  const tuple: unknown[] = [row.type, row.props ?? {}]
+  if (row.id) tuple.push(row.id)
+  if (row.children) tuple.push(row.children)
+  return JSON.stringify(tuple)
+}
+
 export interface GenUiPromptOptions {
+  /** Brief prompts return a raw JSONL body for a known task. */
+  detail?: 'full' | 'brief'
+  format?: GenUiStreamFormat
   intent: keyof typeof profiles
   channel?: 'inline' | 'tool'
 }
 
-export function promptProfile({ intent, channel = 'inline' }: GenUiPromptOptions): Profile {
+export function promptProfile({ intent, channel = 'inline', detail = 'full', format = 'jsonl' }: GenUiPromptOptions): Profile {
   if (!Object.hasOwn(profiles, intent)) throw new RangeError('Unknown GenUI intent')
   if (channel !== 'inline' && channel !== 'tool') throw new RangeError('Unknown GenUI channel')
+  if (format !== 'jsonl' && format !== 'compact') throw new RangeError('Unknown GenUI format')
+  if (detail !== 'full' && detail !== 'brief') throw new RangeError('Unknown GenUI prompt detail')
+  if (channel === 'tool' && (format === 'compact' || detail === 'brief')) {
+    throw new RangeError('Compact rows and brief prompts require the inline channel')
+  }
   return profiles[intent]
 }
 
@@ -76,8 +116,11 @@ export function promptProfile({ intent, channel = 'inline' }: GenUiPromptOptions
 export function genUiExample(options: GenUiPromptOptions): string {
   const doc = promptProfile(options).example
   if (options.channel === 'tool') return JSON.stringify(doc)
+  if (options.detail === 'brief') {
+    return briefExamples[options.intent].map(row => serializeRow(row, options.format)).join('\n')
+  }
   return [
     JSON.stringify({ meta: { title: doc.title } }),
-    ...Object.entries(doc.elements).map(([id, element]) => JSON.stringify({ id, ...element })),
+    ...Object.entries(doc.elements).map(([id, element]) => serializeRow({ id, ...element }, options.format)),
   ].join('\n')
 }

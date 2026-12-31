@@ -9,7 +9,7 @@
  */
 
 import { genUiExample, promptProfile, type GenUiPromptOptions } from './prompt-profiles.js'
-export { genUiExample, type GenUiPromptOptions } from './prompt-profiles.js'
+export { genUiExample, type GenUiPromptOptions, type GenUiStreamFormat } from './prompt-profiles.js'
 import { expandPanels, withoutChildren } from './panel-content.js'
 import type { GenUiExpressionDiagnostic } from './expression.js'
 import { GEN_UI_MAX_COMPUTED, GEN_UI_MAX_EXPR_CHARS } from './expression-limits.js'
@@ -128,9 +128,19 @@ export function getGenUiRowTruncation(spec: GenUiSpec, id: string, field: 'data'
     ? propsPath(id) + '.' + field
     : undefined
   if (path) return spec.truncations.find(issue => issue.path === path)
-  for (const [key, value] of Object.entries(spec.state ?? {})) {
-    if (value === rows) return spec.truncations.find(issue => issue.path === fieldPath('state', key))
+  // Follow only paths with recorded array truncations. Compare by reference so a
+  // complete runtime override of the same length never inherits an old warning.
+  if (!spec.state || rows.length !== GEN_UI_MAX_ARRAY_ITEMS) return
+  function matches(node: unknown, current: string, target: string): boolean {
+    if (current === target) return node === rows
+    if (!under(target, current) || !node || typeof node !== 'object') return false
+    return Object.entries(node).some(([key, value]) => {
+      const child = Array.isArray(node) ? current + '[' + key + ']' : fieldPath(current, key)
+      return matches(value, child, target)
+    })
   }
+  return spec.truncations.find(issue =>
+    issue.code === 'ARRAY_TRUNCATED' && matches(spec.state, 'state', issue.path))
 }
 
 export type GenUiDiagnostic = GenUiTruncation | GenUiExpressionDiagnostic | {
@@ -226,6 +236,17 @@ export function sanitizeGenUiRecord(value: unknown, audit?: DataAudit): Record<s
   if (!isPlainGenUiObject(value)) return undefined
   const cleaned = sanitizeGenUiJsonValue(value, 0, audit)
   return isPlainGenUiObject(cleaned) ? cleaned : undefined
+}
+
+// A lossy preview is acceptable for display data. A write must never run
+// with a field dropped by depth, size or forbidden-key filtering.
+function preservedAction(raw: unknown, clean: unknown): boolean {
+  if (raw === clean) return true
+  if (Array.isArray(raw)) {
+    return Array.isArray(clean) && raw.length === clean.length && raw.every((item, i) => preservedAction(item, clean[i]))
+  }
+  if (!isPlainGenUiObject(raw) || !isPlainGenUiObject(clean)) return false
+  return Object.keys(raw).every(key => Object.hasOwn(clean, key) && preservedAction(raw[key], clean[key]))
 }
 
 export function sanitizeGenUiComputed(
@@ -453,6 +474,21 @@ export function flattenGenUiElementIntoMap(
   depth = 1,
   previous?: ReadonlyMap<string, number>,
 ): GenUiDiagnostic | null {
+  return flattenElement(id, rawEl, elements, reservedIds, warnings, elementPath, depth, previous,
+    { count: Object.keys(elements).length })
+}
+
+function flattenElement(
+  id: string,
+  rawEl: unknown,
+  elements: Record<string, GenUiElement>,
+  reservedIds: Set<string>,
+  warnings: GenUiDiagnostic[],
+  elementPath: string,
+  depth: number,
+  previous: ReadonlyMap<string, number> | undefined,
+  budget: { count: number },
+): GenUiDiagnostic | null {
   if (depth > GEN_UI_MAX_DEPTH) {
     return {
       path: elementPath,
@@ -478,7 +514,9 @@ export function flattenGenUiElementIntoMap(
       hint: '请提供组件类型名，如 Stack / Text / Metric / Chart',
     }
   }
-  if (!elements[id] && Object.keys(elements).length >= GEN_UI_MAX_ELEMENTS) {
+  // Reserve a parent before recursing. Counting the map on every insert
+  // was quadratic and missed ancestors that had not been attached yet.
+  if (!Object.hasOwn(elements, id) && ++budget.count > GEN_UI_MAX_ELEMENTS) {
     return {
       path: elementPath,
       message: `gen-ui 元素数超过上限（最多 ${GEN_UI_MAX_ELEMENTS} 个）`,
@@ -503,6 +541,13 @@ export function flattenGenUiElementIntoMap(
     if (rawProps.visibleWhen.length > GEN_UI_MAX_TEXT_CHARS) rawProps = { ...rawProps, visibleWhen: condition }
   }
   const sanitizedProps = sanitizeGenUiRecord(rawProps, { path, issues, previous: counts })
+  if (type === 'Button' && sanitizedProps && isPlainGenUiObject(rawProps) && Object.hasOwn(rawProps, 'actions') &&
+      (!Object.hasOwn(sanitizedProps, 'actions') || !preservedAction(rawProps.actions, sanitizedProps.actions))) {
+    // Keep the discriminator even when the entire array was dropped. Otherwise
+    // an invalid action could become a default submit button on replay.
+    sanitizedProps.actions = null
+    warnings.push({ path: path + '.actions', message: '动作数据不完整，已停用按钮' })
+  }
   // Canonical paths must also match after aliases have been removed on replay.
   const alias = type === 'Chart' && sanitizedProps?.data === undefined ? ['rows', 'data']
     : type === 'Table' && sanitizedProps?.rows === undefined ? ['data', 'rows'] : undefined
@@ -533,7 +578,7 @@ export function flattenGenUiElementIntoMap(
         if (cid && !FORBIDDEN_GEN_UI_KEYS.has(cid)) resolvedChildren.push(cid)
       } else if (isPlainGenUiObject(child) && typeof child.type === 'string') {
         const cid = allocateChildElementId(child, id, i, reservedIds, elements)
-        const err = flattenGenUiElementIntoMap(
+        const err = flattenElement(
           cid,
           child,
           elements,
@@ -542,6 +587,7 @@ export function flattenGenUiElementIntoMap(
           `${elementPath}.children[${i}]`,
           depth + 1,
           previous,
+          budget,
         )
         if (err) return err
         resolvedChildren.push(cid)
@@ -632,13 +678,14 @@ export function normalizeGenUiSpec(raw: unknown, options: GenUiLimitOptions = {}
   }
 
   const elements: Record<string, GenUiElement> = {}
+  const budget = { count: 0 }
   for (const [rawId, rawEl] of entries) {
     const id = rawId.trim()
     if (!isValidGenUiId(id)) continue
     if (!isPlainGenUiObject(rawEl)) continue
     const type = typeof rawEl.type === 'string' ? rawEl.type.trim() : ''
     if (!type || type.length > GEN_UI_MAX_ID_CHARS || FORBIDDEN_GEN_UI_KEYS.has(type)) continue
-    const err = flattenGenUiElementIntoMap(
+    const err = flattenElement(
       id,
       rawEl,
       elements,
@@ -647,6 +694,7 @@ export function normalizeGenUiSpec(raw: unknown, options: GenUiLimitOptions = {}
       `elements.${id}`,
       1,
       previous,
+      budget,
     )
     if (err) {
       return {
@@ -881,7 +929,7 @@ export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] =
   { type: 'Badge', category: 'display', signature: 'Badge({ label, tone?: "neutral"|"primary"|"success"|"warning"|"danger" })' },
   { type: 'Callout', category: 'display', signature: 'Callout({ title?, content, tone?: "info"|"success"|"warning"|"danger" })' },
   { type: 'Progress', category: 'display', signature: 'Progress({ label?, value, valueFrom?, max?: 100 })' },
-  { type: 'Metric', category: 'display', signature: 'Metric({ label, value, valueFrom?, sparkline?: number[], featured?: boolean, delta?, trend?: "up"|"down"|"neutral", hint? })' },
+  { type: 'Metric', category: 'display', signature: 'Metric({ label, value?, valueFrom?, aggregate?: {source: Chart或Table的id, op: "sum"|"avg"|"min"|"max"|"count", key?: 数值列名}, unit?, sparkline?: number[], featured?: boolean, delta?, trend?: "up"|"down"|"neutral", hint? })' },
   { type: 'KeyValue', category: 'display', signature: 'KeyValue({ items: [{ key, label?, value, hint?, tone? }], columns?: 1|2|3 })' },
   { type: 'FlipCard', category: 'display', signature: 'FlipCard({ cards?: [{ id?, front, back, tag?, hint? }], front?, back?, tag?, hint?, columns?: 1|2|3 })' },
   { type: 'Math', category: 'display', signature: 'Math({ content, display?: boolean, label?, caption? })', summary: 'KaTeX 公式，支持 {{expr}} 动态参数联动' },
@@ -948,6 +996,28 @@ export function buildGenUiPrompt(
   extraComponents?: readonly GenUiCatalogComponentMeta[],
 ): string {
   const profile = promptProfile(options)
+  const compact = options.format === 'compact'
+  const tuple = '每行一个数组 [组件名,属性对象,元素ID?,子元素ID数组?]，属性保留字段名。'
+  if (options.detail === 'brief') {
+    // Linked rows need explicit boundaries. A form also distinguishes a control's
+    // props.id (state key) from the optional element ID in the tuple.
+    let instruction = '只输出 GenUI JSONL 正文，不要围栏或解释。'
+    if (compact && options.intent === 'dashboard') {
+      instruction = '只输出 JSONL，每行一个 [组件名,属性对象,元素ID?]，组件分行。'
+    } else if (compact && options.intent === 'form') {
+      instruction += tuple
+    } else {
+      instruction += compact ? '每行一个组件数组。' : '每行一个组件对象。'
+    }
+    return [
+      instruction,
+      '只仿照结构。逐项使用用户给出的名称、数字和大小写，不沿用示例数据。禁止脚本和未授权工具。',
+      ...(options.intent === 'dashboard' ? ['合计用 aggregate 引用图表 ID 和数据列，不填 value。']
+        : options.intent === 'form' ? ['公式引用滑块的属性 id，修改默认值后仍应联动。'] : []),
+      ...formatCatalogSection(extraComponents ?? []),
+      genUiExample(options),
+    ].join('\n')
+  }
   const types = new Set<string>(['Stack', 'Text', ...profile.types])
   for (const extra of extraComponents ?? []) types.add(extra.type.trim())
   const entries = mergeCatalogMeta(extraComponents).filter(entry => types.has(entry.type))
@@ -955,6 +1025,7 @@ export function buildGenUiPrompt(
   return [
     tool ? '调用 present_gen_ui，传入 { title, root, elements, state?, computed? }。root 为元素 ID，elements 以 ID 为键。'
       : '在正文的 ```gen-ui 围栏内输出 JSONL。第一行给 meta 标题，后续每行一个元素，父项在前，children 按顺序引用元素 ID。',
+    ...(compact ? ['元信息、state、computed 仍用对象。组件' + tuple] : []),
     '使用以下组件和纯 JSON 数据。不要生成脚本、编造数据或调用未授权的工具。示例数据仅演示格式。',
     profile.guidance,
     ...formatCatalogSection(entries),

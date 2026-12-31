@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { createGenUiLibrary, genUiExample, type GenUiStreamResult } from '@yitom/genui-core'
+import { createGenUiLibrary, GenUiQueryCache, genUiExample, type GenUiTools, type GenUiStreamResult } from '@yitom/genui-core'
 import { GenUI, GenUiTheme, type GenUiSourceDiagnostics, type GenUiState } from '@yitom/genui-react'
 import { Button } from '@yitom/genui-react/primitives/button'
 import { Textarea } from '@yitom/genui-react/primitives/textarea'
@@ -12,7 +12,53 @@ const samples = (['dashboard', 'form', 'guide', 'comparison'] as const).map((int
   source: genUiExample({ intent, channel: 'inline' }), signature: '',
   description: '编辑 JSONL，或点击模拟流式查看卡片逐行出现的过程。',
 }))
-const all = [...samples, ...entries]
+const planTools: GenUiTools = {
+  queries: { readingTarget: () => ({ pages: 240 }) },
+  mutations: { savePlan: ({ args }) => {
+    if (typeof args.days !== 'number' || !Number.isInteger(args.days) || args.days < 1) throw Error()
+    return '模拟保存成功，预计 ' + args.days + ' 天读完'
+  } },
+}
+const plan = {
+  type: 'actions', category: 'sample', label: '查询与保存', signature: '',
+  description: '调整每天阅读页数，再点击按钮。先查询剩余页数，再按预计天数模拟保存。全程在本地运行。',
+  source: [
+    { state: { receipt: '尚未保存' } },
+    { type: 'Slider', props: { id: 'pages', label: '每天阅读', min: 5, max: 60, step: 5, defaultValue: 20, unit: '页' } },
+    { type: 'Button', props: { label: '查询并模拟保存', actions: [
+      { type: 'query', toolName: 'readingTarget', resultKey: 'target' },
+      { type: 'mutation', toolName: 'savePlan', args: { days: '{{ceil(target.pages / pages)}}' }, resultKey: 'message' },
+      { type: 'setState', patch: { receipt: '{{message}}' } },
+    ] } },
+    { type: 'Text', props: { content: '{{receipt}}' } },
+  ].map(row => JSON.stringify(row)).join('\n'),
+}
+const libraryTools: GenUiTools = {
+  queryCache: new GenUiQueryCache(15_000),
+  queries: {
+    inventory: async ({ args }) => ({
+      copies: args.east ? 0 : 3,
+      checked: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    }),
+  },
+}
+const inventory = { toolName: 'inventory', resultKey: 'stock', args: { east: '{{east}}' }, refreshMs: 3000 }
+const live = {
+  type: 'inventory', category: 'sample', label: '实时馆藏', signature: '',
+  description: '切换总馆与东馆，再点击按钮查看借阅建议。模拟库存每 3 秒刷新，切回最近查看的分馆时优先使用缓存。',
+  source: [
+    { state: { stock: { copies: '…', checked: '查询中' }, advice: '', advisedEast: false } },
+    { type: 'Switch', props: { id: 'east', label: '查看东馆', defaultValue: false } },
+    { type: 'Text', props: { content: '{{east ? "东馆" : "总馆"}}可借 {{stock.copies}} 本' } },
+    { type: 'Text', props: { content: '上次查询 {{stock.checked}}' } },
+    { type: 'Button', props: { label: '查看借阅建议', actions: [
+      { type: 'setState', when: 'stock.copies > 0', patch: { advice: '可直接到馆借阅', advisedEast: '{{east}}' } },
+      { type: 'setState', when: 'stock.copies == 0', patch: { advice: '暂无余书，建议预约', advisedEast: '{{east}}' } },
+    ] } },
+    { type: 'Text', visibleWhen: 'east == advisedEast && advice != ""', props: { content: '{{advice}}' } },
+  ].map(row => JSON.stringify(row)).join('\n'),
+}
+const all = [...samples, plan, live, ...entries]
 const sections = [['sample', '业务案例'], ['layout', '布局'], ['display', '内容'], ['data', '数据'], ['input', '交互']]
 const initial = () => all.find(item => item.type === location.hash.slice(1)) ?? samples[0]!
 
@@ -87,7 +133,8 @@ function Editor({ item, drafts }: { item: (typeof all)[number]; drafts: Map<stri
     }, 320)
     return () => clearTimeout(timer)
   }, [position, source])
-  const messages = parsed?.diagnostics ?? []
+  const repairedLines = new Set(snapshot?.repairs.filter(r => r.path.startsWith('line:')).map(r => r.path))
+  const messages = (parsed?.diagnostics ?? []).filter(d => !repairedLines.has(d.path))
   const notes = messages.filter(d => 'severity' in d && d.severity === 'info')
   const issues = [...messages.filter(d => !notes.includes(d)), ...(parsed?.spec ? library.validate(parsed.spec) : [])]
   const copy = async () => {
@@ -124,23 +171,25 @@ function Editor({ item, drafts }: { item: (typeof all)[number]; drafts: Map<stri
             <Button size="sm" variant="outline" aria-pressed={repair} onClick={() => toggle(!repair)}>自动修复 · {repair ? '开' : '关'}</Button>
             <Button size="sm" disabled={!source.trim()} onClick={() => seek(running ? null : 0)}>{running ? '结束模拟' : '模拟流式'}</Button>
           </div>
-          <p role="status" className="mt-3 text-xs text-muted-foreground">{feedback || '仅在本页处理，刷新会清除编辑内容。'}</p>
+          <p role="status" className="mt-3 text-xs text-muted-foreground">{feedback || '支持标准 JSONL 和紧凑行。内容仅在本页保留。'}</p>
         </section>
         <section className="min-w-0 rounded-2xl border border-border bg-card p-3 sm:p-5">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">实时预览</h2>
-            <span className="text-xs text-muted-foreground">{running ? '正在生成' : (parsed?.elementCount ?? 0) + ' 个元素'}</span>
+            <span className="text-xs text-muted-foreground">{running ? '正在生成' : repairedLines.size ? '修复后预览' : (parsed?.elementCount ?? 0) + ' 个元素'}</span>
           </div>
           <div className="min-h-28 min-w-0 [overflow-wrap:anywhere]" data-preview="">
-            <GenUI key={revision} bare strictComputed cardId={item.type} autoRepair={repair} streaming={running}
+            <GenUI key={revision} format="compact" bare strictComputed
+              tools={item.type === live.type ? libraryTools : item.type === plan.type ? planTools : undefined}
+              dataSource={item.type === live.type ? inventory : undefined} cardId={item.type} autoRepair={repair} streaming={running}
               source={position === null ? source : source.slice(0, position)}
               onParseResult={setParsed} onDiagnostics={report} onStateChange={setState}
               onSubmit={() => notify('已在本地模拟提交')} onAction={name => notify('本地操作 · ' + name)} />
           </div>
           <h2 className="mt-5 border-t border-border pt-4 text-sm font-semibold">输入诊断</h2>
           <div className="mt-2 space-y-2 text-xs leading-5 [overflow-wrap:anywhere]" aria-live="polite">
-            {!issues.length && !running && parsed?.spec && <p className="text-primary">解析通过</p>}
-            {!parsed?.spec && !running && <p className="text-destructive">请检查输入是否为完整的 JSON 或 JSONL。</p>}
+            {!issues.length && !running && !repairedLines.size && parsed?.spec && <p className="text-primary">解析通过</p>}
+            {!parsed?.spec && !running && !repairedLines.size && <p className="text-destructive">请检查输入是否为完整的 JSON 或 JSONL。</p>}
             {notes.map((d, i) => <p key={i} className="text-muted-foreground">{d.message}</p>)}
             {issues.map((d, i) => <p key={i} className="text-destructive">{d.path} · {d.message}</p>)}
             {snapshot?.repairs.map((r, i) => <p key={i} className="text-primary">已修复 {r.path} · {r.reason}</p>)}

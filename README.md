@@ -2,7 +2,7 @@
 
 [打开 Playground 与组件文档](https://yitom486.github.io/genui/) · [示例源码](examples/reading-plan/playground.tsx) · [生成质量评测](benchmark/README.md)
 
-在浏览器选择 33 个组件或 4 个业务案例，直接编辑 JSONL、模拟流式输出、查看输入诊断与交互状态，也可通过 [Chart 示例](https://yitom486.github.io/genui/#Chart) 直达指定组件。源码保存在本页内存中，刷新清空。工具和提交仅作本地演示。运行 `bun run demo` 后打开 `examples/reading-plan/dist/playground.html` 即可离线使用。
+在浏览器选择 33 个组件或 6 个业务案例，直接编辑 JSONL、模拟流式输出、查看输入诊断与交互状态，也可通过 [Chart 示例](https://yitom486.github.io/genui/#Chart) 直达指定组件。源码保存在本页内存中，刷新清空。工具和提交仅作本地演示。运行 `bun run demo` 后打开 `examples/reading-plan/dist/playground.html` 即可离线使用。
 
 
 从流式 JSONL 渲染交互式 React 卡片。协议、表达式、Patch 和共享状态可以独立使用，无需聊天 SDK 或模型服务。
@@ -11,6 +11,26 @@
 |---|---|
 | [@yitom/genui-core](packages/genui-core/README.md) | 校验、JSONL 解析、表达式、跨卡片状态与增量更新，无运行时依赖 |
 | [@yitom/genui-react](packages/genui-react/README.md) | React 组件、交互、33 种内置组件和 14 种 SVG 图表 |
+
+## 0.1.10 验证结果
+
+[配对实验](benchmark/paired/README.md)记录了三个小模型在 GenUI 与 OpenUI Lang 上的业务正确数、Token 和原始输出。两边各有 42 次生成，结果仅适用于该任务集及提示。
+
+本机与 0.1.9 交替测量，50、100、200 个组件的增量解析累计耗时中位数分别从 1.83、5.70、21.38 ms 降到 1.48、4.89、18.89 ms。只测逐行解析。可用 `node scripts/bench-stream.mjs /path/to/old-core/dist/index.js` 复核。
+
+本次在隔离副本中用打包产物验证了 Montree 的 28 条定向测试和 7 条 Electron 交互用例，以及 Dawnsight 的 106 条聊天与卡片测试。Electron 使用模拟助手，Dawnsight 的验证范围仅含前端。两款产品的发布版本和依赖锁文件另行管理。
+
+## 实时馆藏
+
+本地 Playground 的「实时馆藏」示例每 3 秒刷新模拟库存。切换分馆查看缓存结果，点击按钮按库存显示不同的建议。参阅 [自动加载和刷新](packages/genui-react/README.md#自动加载和刷新) 与 [条件分支和缓存](packages/genui-core/README.md#条件分支与查询缓存)。
+
+## 查询与保存
+
+本地 Playground 的「查询与保存」示例将查询剩余页数、模拟保存计划和更新回执放在同一个按钮里。参阅 [React 接入](packages/genui-react/README.md#查询后再保存) 和 [Core 执行规则](packages/genui-core/README.md#声明式查询与写入)。
+
+## 比较生成格式
+
+在本地生成预览 Studio 的「正文流」下，可分别切换「短提示」和「紧凑行」，查看示例、字符数和实际提示词。Playground 可以直接预览两种 JSONL。SDK 默认继续使用标准对象行。参阅 [Core 选项](packages/genui-core/README.md#短提示和紧凑行可选) 和 [React 接入](packages/genui-react/README.md#预览紧凑行)。
 
 ## 试用阅读计划示例
 

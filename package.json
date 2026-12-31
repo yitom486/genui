@@ -16,6 +16,7 @@
     "bench:stream": "bun run build && node scripts/bench-stream.mjs",
     "bench:generate": "node benchmark/generate.mjs",
     "bench:report": "node benchmark/report.mjs",
+    "bench:formats": "node benchmark/formats.mjs",
     "bench:series": "node benchmark/series.mjs",
     "check:benchmark": "node benchmark/check.mjs && node benchmark/series.mjs --reference",
     "check:release": "bun scripts/publish.ts --check"

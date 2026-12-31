@@ -24,14 +24,14 @@ function withMistakes(spec: GenUiSpec): GenUiSpec {
   return copy
 }
 
-function inspect(options: Required<GenUiPromptOptions>) {
+function inspect(options: GenUiPromptOptions) {
   const source = genUiExample(options)
   const tool = options.channel === 'tool'
   const args = tool ? buildGenUiPresentResult(JSON.parse(source)) : null
   const card = args ? (args.ok ? args.value : null)
-    : toInlinePresentGenUi(options.intent, parseGenUiStream(source, { closed: true }))
+    : toInlinePresentGenUi(options.intent, parseGenUiStream(source, { closed: true, format: options.format }))
   if (!card) throw new Error('Invalid GenUI sample')
-  const raw = options.intent === 'dashboard' ? withMistakes(card.spec) : card.spec
+  const raw = options.intent === 'dashboard' && options.detail !== 'brief' ? withMistakes(card.spec) : card.spec
   const { spec, repairs } = repairGenUiSpec(raw)
   const prompt = buildGenUiPrompt(options)
   const full = tool ? buildGenUiToolDescription() : buildGenUiInlinePrompt()
@@ -41,11 +41,17 @@ function inspect(options: Required<GenUiPromptOptions>) {
 export function Studio() {
   const [intent, setIntent] = useState<GenUiPromptOptions['intent']>('dashboard')
   const [channel, setChannel] = useState<'inline' | 'tool'>('inline')
+  const [compact, setCompact] = useState(false)
+  const [brief, setBrief] = useState(false)
   const [palette, setPalette] = useState<GenUiThemeProps['palette']>('forest')
   const [dark, setDark] = useState(false)
   const [repair, setRepair] = useState(true)
   const [open, setOpen] = useState(false)
-  const { card, raw, spec, repairs, prompt, full } = useMemo(() => inspect({ intent, channel }), [intent, channel])
+  const { card, raw, spec, repairs, prompt, full } = useMemo(() => inspect(
+    channel === 'tool' ? { intent, channel } : {
+      intent, channel, format: compact ? 'compact' : 'jsonl', detail: brief ? 'brief' : 'full',
+    },
+  ), [intent, channel, compact, brief])
   const result = useMemo(() => ({ ...card, spec: repair ? spec : raw }), [card, spec, raw, repair])
   const issues = library.validate(result.spec)
   const percent = Math.round(100 * prompt.length / full.length)
@@ -85,7 +91,7 @@ export function Studio() {
             </div>
           </div>
           <GenUiTheme palette={palette} mode={dark ? 'dark' : 'light'} className="min-h-64 p-4 sm:p-7">
-            <GenUiCard key={intent} bare zoomable result={result} />
+            <GenUiCard key={intent + (channel === 'inline' && brief ? '-brief' : '')} bare zoomable result={result} />
           </GenUiTheme>
         </section>
         <aside className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-1">
@@ -99,6 +105,14 @@ export function Studio() {
                 ))}
               </div>
             </div>
+            {channel === 'inline' && (
+              <div role="group" aria-label="正文选项" className="mt-4 flex flex-wrap gap-2">
+                <Button size="xs" variant="ghost" aria-pressed={compact} onClick={() => setCompact(!compact)}
+                  className="rounded-full bg-white/10 aria-pressed:bg-mint aria-pressed:text-ink">紧凑行</Button>
+                <Button size="xs" variant="ghost" aria-pressed={brief} onClick={() => setBrief(!brief)}
+                  className="rounded-full bg-white/10 aria-pressed:bg-mint aria-pressed:text-ink">短提示</Button>
+              </div>
+            )}
             <p className="mt-5 text-sm text-white/85">比完整提示词短 <strong className="ml-1 text-3xl text-mint tabular-nums">{100 - percent}%</strong></p>
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/20">
               <div className="h-full rounded-full bg-mint" style={{ width: percent + '%' }} />
@@ -124,7 +138,7 @@ export function Studio() {
               </ul>
               <Button className="mt-5 w-full rounded-xl border-border" size="sm" variant="outline"
                 onClick={() => setRepair(!repair)}>{repair ? '查看原始效果' : '应用修复'}</Button>
-            </> : <p className="mt-3 text-sm text-muted-foreground">这份示例无需修复。可以切换到数据看板，对照修复前后的结果。</p>}
+            </> : <p className="mt-3 text-sm text-muted-foreground">这份示例无需修复。使用常规提示的数据看板可对照修复效果。</p>}
           </section>
         </aside>
         <pre id="prompt" hidden={!open} className="min-w-0 rounded-2xl border border-border bg-card p-5 text-xs leading-6 wrap-anywhere whitespace-pre-wrap xl:col-span-2">{prompt}</pre>

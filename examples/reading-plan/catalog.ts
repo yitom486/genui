@@ -17,7 +17,7 @@ const guides = {
   Badge: ['标签', '用 tone 区分状态，同时写清状态名称。', { label: '已完成', tone: 'success' }],
   Callout: ['提示信息', 'title 给出结论，content 说明需要采取的操作。', { title: '借阅即将到期', content: '请在周五前归还或续借。', tone: 'warning' }],
   Progress: ['进度', 'value 是已完成量，max 是目标值，可改为状态绑定。', { label: '阅读目标', value: 94, max: 120 }],
-  Metric: ['指标', 'value 可绑定计算结果，sparkline 按时间顺序展示变化。', { label: '本周阅读', value: '94 页', sparkline: [14, 20, 16, 24, 38, 32], featured: true }],
+  Metric: ['指标', 'value 可绑定计算结果。aggregate 可对 Chart 或 Table 的明细求和、计数、求平均或取极值。示例见数据看板。', { label: '本周阅读', value: '94 页', sparkline: [14, 20, 16, 24, 38, 32], featured: true }],
   KeyValue: ['键值列表', 'key 用于标识，label 用于展示。可调整 columns。', { items: [{ key: 'total', label: '藏书', value: '24 本' }, { key: 'done', label: '已读', value: '17 本' }] }],
   FlipCard: ['翻面卡', '点击卡片查看背面的答案，再次点击回到问题。', { front: '每周读 60 页，三周共读多少页？', back: '180 页' }],
   Math: ['公式', '使用 LaTeX 表达式，JSON 中的反斜线需要转义。', { content: '24 + 38 + 32 = 94', display: true }],

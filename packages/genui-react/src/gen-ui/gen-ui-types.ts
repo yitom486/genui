@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from 'react'
-import type { GenUiChrome, GenUiState, PresentGenUi } from '@yitom/genui-core'
+import type { GenUiDataSource, GenUiTools, GenUiChrome, GenUiState, PresentGenUi } from '@yitom/genui-core'
+export type { GenUiDataSource, GenUiTools, GenUiActionRequest } from '@yitom/genui-core'
 export { collectInitialGenUiState, type GenUiState } from '@yitom/genui-core'
 
 export interface GenUiSubmission {
@@ -44,6 +45,8 @@ export interface GenUiRuntimeContext {
   resetState: () => void
   patchState: (patch: Record<string, unknown>) => void
   submit: (payload?: Record<string, unknown>, buttonLabel?: string, buttonId?: string) => void
+  tools?: GenUiTools
+  runActions?: (buttonId: string) => Promise<boolean | 'skipped'>
   callTool: (req: {
     toolName: string
     args?: Record<string, unknown>
@@ -82,6 +85,10 @@ export interface GenUiCardProps {
   /** Host components that already provide their own frame in minimal mode. */
   framedTypes?: ReadonlySet<string>
   onSubmit?: (payload: GenUiSubmission) => void | Promise<void>
+  /** Host-only read binding. Never loaded from a generated document. */
+  dataSource?: GenUiDataSource
+  /** Explicit allowlists for Button.actions. Never falls back to onSubmit or onCallTool. */
+  tools?: GenUiTools
   /** 可选：卡片内按钮 `action: "callTool"` 的结构化工具回调，返回 `statePatch` / `value` 或任意结果写回本地态 */
   onCallTool?: (
     req: GenUiToolCallRequest,

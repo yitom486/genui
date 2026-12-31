@@ -21,7 +21,7 @@ import { cn } from '../primitives/cn.js'
 import { cellText, progressValue, tableColumns, tableFilter, visibleRows } from './table-data.js'
 import { MetricTrend } from './metric-trend.js'
 import { GenUiChart, type GenUiChartSeries } from './gen-ui-chart.js'
-import { chartSelectionKey, getGenUiRowTruncation } from '@yitom/genui-core'
+import { chartSelectionKey, getGenUiRowTruncation, resolveGenUiMetric } from '@yitom/genui-core'
 import { resolveGenUiValue } from '@yitom/genui-core/expression'
 import { num, rNum, rStr, resolveRows, renderGenUiRichText, renderInlineFormattedText, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
@@ -291,12 +291,12 @@ export function ProgressComp({ props, runtime }: GenUiComponentProps) {
   )
 }
 
-export function MetricComp({ props, runtime }: GenUiComponentProps) {
+export function MetricComp({ id, props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
   const label = rStr(props.label, scope)
-  const valueFrom = typeof props.valueFrom === 'string' ? props.valueFrom.trim() : ''
-  const rawValue = valueFrom && valueFrom in scope ? scope[valueFrom] : props.value
-  const value = rStr(rawValue, scope)
+  const metric = resolveGenUiMetric(runtime.result.spec, id, scope, props)
+  const unit = props.aggregate && typeof metric.value === 'number' ? rStr(props.unit, scope) : ''
+  const value = str(metric.value, metric.diagnostics.length ? '—' : '') + unit
   const delta = rStr(props.delta ?? props.change, scope)
   const hint = rStr(props.hint, scope)
   const trend = rStr(props.trend, scope, 'neutral')
@@ -323,6 +323,9 @@ export function MetricComp({ props, runtime }: GenUiComponentProps) {
           </span>
         ) : null}
       </div>
+      {!runtime.streaming && metric.diagnostics.length > 0 && (
+        <p role="status" className="mt-1 text-xs text-destructive">{metric.diagnostics[0].message}</p>
+      )}
       {hint ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
     </>
   )

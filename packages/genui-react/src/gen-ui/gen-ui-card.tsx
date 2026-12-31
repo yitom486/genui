@@ -1,8 +1,10 @@
 import { Component, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useGenUiDataSource } from './data-source.js'
 import { RecoveryContext, recoverFields } from '../recovery.js'
 import { LayoutGrid, PanelRightOpen } from 'lucide-react'
 import {
   GEN_UI_MAX_SUBMIT_BYTES,
+  prepareGenUiActions,
   normalizeGenUiSelections,
   type GenUiChrome,
   type GenUiElement,
@@ -223,6 +225,8 @@ function GenUiCardInstance({
   catalog,
   onSubmit,
   onCallTool,
+  tools,
+  dataSource,
   onAction,
   renderHeaderActions,
   onOpenInPane,
@@ -310,11 +314,14 @@ function GenUiCardInstance({
     [activeScope, sharedScopeName, state, sharedScopeState],
   )
 
+  const { viewState, refresh, key: queryKey, loading, error: queryError } = useGenUiDataSource(
+    dataSource, tools, result, effectiveState, Boolean(streaming || prompting),
+  )
   const { scope: resolvedState, diagnostics: calculationErrors } = useMemo(
     () => strictComputed
-      ? evaluateGenUiComputedDetailed(result.spec.computed, effectiveState)
-      : { scope: evaluateGenUiComputed(result.spec.computed, effectiveState), diagnostics: [] },
-    [result.spec.computed, effectiveState, strictComputed],
+      ? evaluateGenUiComputedDetailed(result.spec.computed, viewState)
+      : { scope: evaluateGenUiComputed(result.spec.computed, viewState), diagnostics: [] },
+    [result.spec.computed, viewState, strictComputed],
   )
   const dirtyRef = useRef(false)
   const onStateChangeRef = useRef(onStateChange)
@@ -394,9 +401,58 @@ function GenUiCardInstance({
     setSubmitError(null)
   }, [activeScope, sharedScopeName, streaming])
 
+  const activeActions = useRef<AbortController | null>(null)
+  // A changed input, scope, source or host cannot inherit pending writes.
+  useLayoutEffect(() => {
+    if (activeActions.current) {
+      activeActions.current = null
+      callingToolRef.current = false
+      setCallingToolButtonId(null)
+    }
+    return () => activeActions.current?.abort()
+  }, [result.spec, tools, effectiveState, streaming, prompting, activeScope, queryKey])
+
+  const runActions = useCallback(async (buttonId: string) => {
+    if (streaming || prompting || submittingRef.current || callingToolRef.current) return false
+    const plan = prepareGenUiActions(result.spec, buttonId, tools)
+    if (!plan.ok) return false
+    if (plan.hasMutation) {
+      const invalid = firstInvalidField(fields.current)
+      setShowValidation(Boolean(invalid))
+      if (invalid) {
+        setSubmitError(null)
+        invalid.focus()
+        return false
+      }
+    }
+    const controller = new AbortController()
+    activeActions.current = controller
+    callingToolRef.current = true
+    setCallingToolButtonId(buttonId)
+    setSubmitError(null)
+    try {
+      const outcome = await plan.run(viewState, controller.signal)
+      if (controller.signal.aborted || !mountedRef.current) return false
+      if (outcome.ok && outcome.skipped === 'all') return 'skipped' as const
+      if (plan.hasMutation && dataSource && (!outcome.ok || !outcome.skipped)) refresh()
+      if (!outcome.ok) {
+        setSubmitError(outcome.message)
+        return false
+      }
+      if (Object.keys(outcome.patch).length) patchState(outcome.patch)
+      return true
+    } finally {
+      if (activeActions.current === controller && mountedRef.current) {
+        activeActions.current = null
+        callingToolRef.current = false
+        setCallingToolButtonId(null)
+      }
+    }
+  }, [dataSource, viewState, patchState, prompting, refresh, result.spec, streaming, tools])
+
   const submit = useCallback(
     async (extraPayload?: Record<string, unknown>, buttonLabel?: string, buttonId?: string) => {
-      if (streaming || prompting || submittingRef.current || !onSubmit) return
+      if (streaming || prompting || submittingRef.current || activeActions.current || !onSubmit) return
       const invalid = firstInvalidField(fields.current)
       setShowValidation(Boolean(invalid))
       if (invalid) {
@@ -518,7 +574,7 @@ function GenUiCardInstance({
       state: effectiveState,
       resolvedState,
       streaming,
-      disabled: Boolean(streaming) || Boolean(prompting) || submitting || !onSubmit,
+      disabled: Boolean(streaming) || Boolean(prompting) || submitting || callingToolButtonId !== null || !onSubmit,
       prompting: Boolean(prompting),
       submitting,
       submittingButtonId,
@@ -531,11 +587,15 @@ function GenUiCardInstance({
       patchState,
       submit,
       callTool,
+      tools,
+      runActions,
       triggerAction: onAction,
       renderMermaid,
     }),
     [
       callTool,
+      tools,
+      runActions,
       callingToolButtonId,
       onAction,
       onCallTool,
@@ -583,6 +643,8 @@ function GenUiCardInstance({
           }} />
         </div>
       ) : null}
+      {loading && <p role="status" className="mb-2 text-xs text-muted-foreground">正在加载数据…</p>}
+      {queryError && <p role="alert" className="mb-2 text-xs text-destructive">{queryError}</p>}
       {submitError ? (
         <p role="alert" className="mb-2 text-xs text-destructive">
           {submitError}

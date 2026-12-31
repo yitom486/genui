@@ -1,10 +1,68 @@
-import { isPlainGenUiObject, type GenUiElement, type GenUiSpec } from './gen-ui.js'
+import { parseCompactRow } from './compact.js'
+import { isPlainGenUiObject, type GenUiElement, type GenUiSpec, type GenUiStreamFormat } from './gen-ui.js'
 
 export interface GenUiRepair {
   path: string
   before: string | undefined
   after: string | number | number[]
   reason: string
+}
+
+const displayTypes = new Set(['Text', 'Compare', 'Metric', 'Chart', 'Table'])
+
+/** Only call after the transport closes. Never synthesize a value or close a container or action. */
+export function repairGenUiSource(source: string, { format }: { format?: GenUiStreamFormat } = {}): { source: string; repairs: GenUiRepair[] } {
+  const unchanged = { source, repairs: [] }
+  const body = source.trimEnd()
+  if (!body.endsWith('}')) return unchanged
+  const lines = body.split('\n')
+  const last = lines.pop()!
+  try {
+    const tuple = format === 'compact' && last.trimStart().startsWith('[')
+    let before = ''
+    let after = tuple ? ']' : '}'
+    let row: unknown
+    if (tuple) row = parseCompactRow(last + after)
+    else {
+      try {
+        row = JSON.parse(last + after)
+      } catch {
+        // Delete one unmatched final delimiter only if the remaining row
+        // is already complete JSON and passes the same display-only checks.
+        row = JSON.parse(last.slice(0, -1))
+        before = '}'
+        after = ''
+      }
+    }
+    // A final array-valued prop also ends in ]}. Prefer appending ] if that already works.
+    if (tuple && !row && last.endsWith(']}')) {
+      before = ']}'
+      after = '}]'
+      row = parseCompactRow(last.slice(0, -2) + after)
+    }
+    if (!isPlainGenUiObject(row) || typeof row.type !== 'string' || !displayTypes.has(row.type)
+      || !isPlainGenUiObject(row.props) || Object.keys(row).some(k => k !== 'type' && k !== 'props' && k !== 'id')) {
+      return unchanged
+    }
+    // Exclude nested fragments, earlier malformed rows and replacements of existing IDs.
+    for (const line of lines) {
+      if (!line.trim()) continue
+      if (row.id !== undefined) return unchanged
+      const prior = format === 'compact' && line.trimStart().startsWith('[') ? parseCompactRow(line) : JSON.parse(line)
+      if (!isPlainGenUiObject(prior) || prior.id === 'el_' + (lines.length + 1)) return unchanged
+    }
+    return {
+      source: body.slice(0, body.length - before.length) + after + source.slice(body.length),
+      repairs: [{
+        path: 'line:' + (lines.length + 1), before, after,
+        reason: !after ? '移除末行展示组件多余的右花括号'
+          : before ? '调整末行展示组件的闭合括号顺序'
+          : tuple ? '补齐末行展示组件最外层的右方括号' : '补齐末行展示组件最外层的右花括号',
+      }],
+    }
+  } catch {
+    return unchanged
+  }
 }
 
 type RecordChange = (field: string, before: GenUiRepair['before'], after: GenUiRepair['after'], reason: string) => void

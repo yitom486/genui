@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { GenUiCard } from '../packages/genui-react/dist/index.js'
 import {
   createGenUiLibrary, collectInitialGenUiState, evaluateGenUiComputedDetailed,
-  evaluateGenUiCondition, resolveGenUiValue, parseGenUiStream, repairGenUiSpec,
+  evaluateGenUiCondition, resolveGenUiMetric, parseGenUiStream, repairGenUiSource, repairGenUiSpec,
 } from '../packages/genui-core/dist/index.js'
 
 const library = createGenUiLibrary({})
@@ -26,7 +26,7 @@ function check(task, spec) {
       const props = el?.props ?? {}
       if (!el || !evaluateGenUiCondition(el.visibleWhen ?? props.visibleWhen, result.scope)) return
       const entries = components.get(el.type) ?? []
-      entries.push({ ...props, nodes: el.children })
+      entries.push({ ...props, nodes: el.children, elementId: id })
       components.set(el.type, entries)
       el.children?.forEach(visit)
     }
@@ -35,7 +35,8 @@ function check(task, spec) {
       const matches = components.get(name)
       return matches?.length === 1 ? matches[0] : undefined
     }
-    return { get, value: resolveGenUiValue(get('Metric')?.value, result.scope) }
+    const metric = get('Metric')
+    return { get, value: metric && resolveGenUiMetric(spec, metric.elementId, result.scope).value }
   }
   const current = read(kind === 'shared' ? { [key]: 2 } : {})
   if (!current) return false
@@ -75,11 +76,20 @@ function check(task, spec) {
       (get('Metric')?.label === label + '合计' && equal(current.value, a+b)))
 }
 
-export function score(task, text) {
+export function score(task, text, { format = 'jsonl' } = {}) {
   const failed = { parsed: false, valid: false, rendered: false, correct: false, recovered: false, final: false }
   const source = text.trim().replace(/^```(?:gen-ui|jsonl?)\s*\n([\s\S]*?)\n```$/i, '$1')
-  const parsed = parseGenUiStream(source, { closed: true, onTruncation: 'reject' })
-  if (!parsed.spec || parsed.diagnostics.some(issue => issue.path.startsWith('line:'))) return failed
+  function readSpec(body) {
+    const parsed = parseGenUiStream(body, { format, closed: true, onTruncation: 'reject' })
+    if (!parsed.diagnostics.some(issue => issue.path.startsWith('line:'))) return parsed.spec
+  }
+  const raw = readSpec(source)
+  let input = raw
+  if (!input) {
+    const candidate = repairGenUiSource(source, { format })
+    if (candidate.repairs.length) input = readSpec(candidate.source)
+  }
+  if (!input) return failed
   function inspect(spec) {
     try {
       const initialState = task.kind === 'shared' ? { [task.key]: 2 } : {}
@@ -94,8 +104,8 @@ export function score(task, text) {
       return { valid: false, rendered: false, correct: false }
     }
   }
-  const first = inspect(parsed.spec)
-  const { spec, repairs } = repairGenUiSpec(parsed.spec)
-  const final = repairs.length ? inspect(spec).correct : first.correct
-  return { parsed: true, ...first, recovered: !first.correct && final, final }
+  const first = raw ? { parsed: true, ...inspect(raw) } : failed
+  const { spec, repairs } = repairGenUiSpec(input)
+  const final = !raw || repairs.length ? inspect(spec).correct : first.correct
+  return { ...first, recovered: !first.correct && final, final }
 }

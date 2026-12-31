@@ -485,6 +485,24 @@ class ExprParser {
   }
 }
 
+/** Syntax-only check for action guards that depend on earlier tool results. */
+export function isGenUiExprSyntaxValid(expr: string): boolean {
+  if (!expr.trim() || expr.trim().length > GEN_UI_MAX_EXPR_CHARS) return false
+  try {
+    const tokens = tokenize(expr.trim())
+    for (const [i, token] of tokens.entries()) {
+      if (token.kind !== 'ident') continue
+      const next = tokens[i + 1]
+      if (FORBIDDEN_KEYS.has(token.value) ||
+          (next?.kind === 'punct' && next.value === '(' && !Object.hasOwn(BUILTINS, token.value))) return false
+    }
+    new ExprParser(tokens, {}).parse()
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function evaluateGenUiExpr(expr: string, scope: Record<string, unknown>): unknown {
   const trimmed = expr.trim()
   if (!trimmed) return undefined

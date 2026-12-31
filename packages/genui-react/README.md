@@ -113,6 +113,71 @@ export function Preview({ source, streaming }: { source: string, streaming: bool
 
 长图表会提示显示范围，统计量按显示的数据计算。常规上限为 40 条，水平条形图 16 条、雷达图与热力图 12 条、漏斗图 10 条、瀑布图 14 条、矩形树图 20 条。需要完整统计时先聚合数据，或使用可分页表格。
 
+## 查询后再保存
+
+在 `GenUI` 或 `GenUiCard` 的 `tools` 中分别注册查询和写入。下面的按钮先查剩余页数，再调用本地模拟保存，最后更新回执。也可以打开 Playground 的「查询与保存」调整每天的阅读页数。
+
+```tsx
+import { GenUI, type GenUiTools } from '@yitom/genui-react'
+
+const tools: GenUiTools = {
+  queries: { remaining: () => 240 },
+  mutations: { savePlan: ({ args }) => {
+    const days = args.days
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1) throw Error()
+    return '已模拟保存 ' + days + ' 天的计划'
+  } },
+}
+const source = [
+  { state: { pages: 20, receipt: '尚未保存' } },
+  { type: 'Button', props: { label: '查询并模拟保存', actions: [
+    { type: 'query', toolName: 'remaining', resultKey: 'left' },
+    { type: 'mutation', toolName: 'savePlan', args: { days: '{{ceil(left / pages)}}' }, resultKey: 'message' },
+    { type: 'setState', patch: { receipt: '{{message}}' } },
+  ] } },
+  { type: 'Text', props: { content: '{{receipt}}' } },
+].map(row => JSON.stringify(row)).join('\n')
+
+export function ReadingPlan() {
+  return <GenUI cardId="plan" source={source} tools={tools} bare />
+}
+```
+
+- 只有点击才执行。缺少任一步注册时按钮停用，不会转发给 `onCallTool`、`onAction` 或 `onSubmit`。旧的 `action: "callTool"` 仍使用原有处理方式。下发新格式前请先升级渲染端，旧版可能将未知按钮当成提交。
+- 含写入的动作会先校验当前可见的表单字段。同一卡片运行期间阻止重复点击。全部成功后一次更新本地和共享状态。回调抛错或 Promise 被拒绝时停止，界面显示失败步骤，无自动重试。
+- 保持 `tools` 引用稳定。更换卡片内容、状态、工具表或卸载组件会取消尚在执行的链。宿主请把回调的 `signal` 传给请求。取消不会撤回服务端已经收到的写入。
+- 模型生成的参数、标签和状态均不可信。宿主负责参数校验、鉴权、敏感操作确认和幂等控制。只把允许公开的数据返回给卡片。需要多个写入一起成功时，请在服务端提供一个事务接口。
+
+## 自动加载和刷新
+
+宿主可以给一张卡片配置一个只读 `dataSource`。下面的本地示例每 3 秒检查一次馆藏。模型输出只能描述界面，不能自行启用轮询、选择自动调用的工具或设置刷新频率。
+
+```tsx
+import { GenUiQueryCache } from '@yitom/genui-core'
+import { GenUI, type GenUiTools } from '@yitom/genui-react'
+
+const tools: GenUiTools = {
+  queries: { inventory: async ({ args }) => ({ copies: args.east ? 0 : 3 }) },
+  queryCache: new GenUiQueryCache(15_000),
+}
+const source = [
+  { state: { stock: { copies: '…' } } },
+  { type: 'Switch', props: { id: 'east', label: '查看东馆', defaultValue: false } },
+  { type: 'Text', props: { content: '可借 {{stock.copies}} 本' } },
+].map(row => JSON.stringify(row)).join('\n')
+
+export function Inventory() {
+  return <GenUI cardId="inventory" source={source} tools={tools} dataSource={{
+    toolName: 'inventory', resultKey: 'stock', args: { east: '{{east}}' }, refreshMs: 3000,
+  }} />
+}
+```
+
+- 省略 `refreshMs` 时不会轮询。设置后须为 1000 到 2147483647 之间的整数毫秒。每次请求结束后再计时，轮询会绕过已完成的缓存。隐藏页面暂停轮询，回到页面时刷新。流式生成和助手回复期间暂停加载。
+- 参数从表单状态、共享状态及派生字段求值。参数变化后取消旧请求并隐藏旧结果。同一查询刷新失败时，保留上次成功的数据并显示提示。查询结果覆盖展示和按钮动作使用的同名字段，不自动写入表单、共享状态或普通提交。请为 `resultKey` 留出独立字段。
+- 写入后重新读取当前卡片的数据源。所有步骤都跳过时按钮显示「已跳过」。轮询结果和按钮条件只用于交互，真实库存、权限和写入条件由服务端再次核实。
+- 示例只含公开模拟数据。业务接入时按用户和会话分别创建稳定的 `tools` 与缓存实例，切换账号时清空旧缓存并更换实例。真实请求请传递 `signal`，校验用户可改的参数，只返回允许在卡片内展示和使用的数据。
+
 ## 表单校验
 
 ```jsonl
@@ -192,9 +257,34 @@ export function Preview({ source, streaming }: { source: string; streaming: bool
 
 配色有 `forest`、`indigo`、`amber`，模式有 `light` 和 `dark`，默认松绿浅色。主题变量只应用于包裹区域和对应放大弹层。切换配色时保留同一张卡片上的输入。省略 `GenUiTheme` 即沿用宿主颜色。
 
-`GenUI` 和 `GenUiSource` 的 `autoRepair` 默认关闭。启用后，完整文档先合并对应补丁，再做有限的布局和图表修正。`onParseResult` 始终提供原始解析结果。需要审阅时，在 Core 层对合并后的文档调用 `repairGenUiSpec`，再向 `GenUiCard` 传递处理后的 `result`。
+`GenUI` 和 `GenUiSource` 的 `autoRepair` 默认关闭。启用后，流结束时先尝试为末行展示组件补齐缺失的最外层右花括号，再应用补丁和有限的布局、图表修正。`onDiagnostics` 的 `repairs` 记录修改，`failed` 反映修复后是否仍解析失败。`onParseResult` 始终提供原始解析结果。需要审阅时，在 Core 层对合并后的文档调用 `repairGenUiSpec`，再向 `GenUiCard` 传递处理后的 `result`。
 
 `Metric` 的 `featured: true` 可突出主指标，将 `sparkline` 放到数值下方并使用完整宽度。默认保留紧凑样式。
+
+## 预览紧凑行
+
+```tsx
+function Plan() {
+  const source = [
+    '["Switch",{"id":"weekend","label":"周末阅读","defaultValue":false}]',
+    '["Metric",{"label":"每周","value":"{{weekend ? 105 : 75}} 页"}]',
+  ].join('\n')
+  return <GenUI cardId="plan" format="compact" source={source} autoRepair />
+}
+```
+
+`GenUI` 和 `GenUiSource` 默认只按标准协议读取。启用 `format="compact"` 后可以混用标准对象与紧凑组件行，格式应与生成提示词保持一致。传入累积正文，流结束后将 `streaming` 设为 false。若另行启用 `autoRepair`，末行展示组件缺失最外层右方括号或最后两个闭合括号写反时会尝试修复，并由 `onDiagnostics` 报告。
+
+## 根据明细显示指标
+
+`Metric` 可通过 `aggregate` 按同一卡片内的 Chart 或 Table 完整输入计算统计值。示例随源数据或 Patch 更新，初始显示 39 单。
+
+```jsonl
+{"id":"orders","type":"Chart","props":{"chartType":"bar","xKey":"day","yKey":"n","data":[{"day":"D1","n":13},{"day":"D2","n":26}]}}
+{"type":"Metric","props":{"label":"订单合计","aggregate":{"source":"orders","op":"sum","key":"n"},"unit":" 单"}}
+```
+
+支持 `sum`、`avg`、`min`、`max` 和不需要列名的 `count`。汇总在表格筛选、分页和图表显示限制之前完成。明细不完整时显示「—」和原因。若模型另外写入一个不同的 `value`，显示本地计算结果并提示冲突。只有显式设置 `aggregate` 的指标才会从明细复算。
 
 ## 组合布局与趋势线（0.1.6）
 

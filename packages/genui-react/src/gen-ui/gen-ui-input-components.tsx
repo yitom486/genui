@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, Check, Copy, Loader2, RotateCcw, Send, Wrench } from 'lucide-react'
+import { prepareGenUiActions } from '@yitom/genui-core'
 import { Button } from '../primitives/button.js'
 import { choiceError, textError, useFieldFeedback } from './form-validation.js'
 import { moveSelection } from './group-navigation.js'
@@ -266,14 +267,17 @@ export function ChecklistComp({ id: elId, props, runtime }: GenUiComponentProps)
 
 export function ButtonComp({ id, props, runtime }: GenUiComponentProps) {
   const label = str(props.label, '确认')
-  const action = str(props.action, 'submit').trim() || 'submit'
+  const plan = useMemo(() => Object.hasOwn(props, 'actions')
+    ? prepareGenUiActions(runtime.result.spec, id, runtime.tools) : null,
+  [props, runtime.result.spec, id, runtime.tools])
+  const action = plan ? 'actions' : str(props.action, 'submit').trim() || 'submit'
   const isLocalAction =
     action === 'copy' ||
     action === 'reset' ||
     action === 'setState' ||
     action === 'set-state' ||
     action === 'preset'
-  const isToolAction = action === 'callTool' || action === 'call-tool'
+  const isToolAction = Boolean(plan) || action === 'callTool' || action === 'call-tool'
   const isSubmitAction = action === 'submit' || (!isLocalAction && !isToolAction && !runtime.triggerAction)
   const variantRaw = str(props.variant, isSubmitAction ? 'primary' : 'outline')
   const variant =
@@ -316,6 +320,12 @@ export function ButtonComp({ id, props, runtime }: GenUiComponentProps) {
 
   const handleClick = () => {
     if (runtime.streaming) return
+    if (plan) {
+      if (plan.ok) void runtime.runActions?.(id).then(status => {
+        if (status) flashFeedback(status === 'skipped' ? '已跳过' : '已完成')
+      })
+      return
+    }
     if (isToolAction) {
       if (!toolName) return
       void runtime.callTool({ toolName, args: toolArgs, resultKey, buttonId: id, buttonLabel: label }).then((res) => {
@@ -359,19 +369,17 @@ export function ButtonComp({ id, props, runtime }: GenUiComponentProps) {
   const isThisSubmitted = isSubmitAction && !runtime.submitting && runtime.submittedButtonId === id
   const isThisCallingTool = isToolAction && runtime.callingToolButtonId === id
   const isBusy = isThisSubmitting || isThisCallingTool
-  const isDisabled =
-    Boolean(runtime.streaming) ||
-    (isToolAction
-      ? !toolName ||
-        runtime.prompting ||
-        runtime.callingToolButtonId !== null ||
-        (!runtime.hasToolCaller && !runtime.triggerAction && runtime.disabled)
-      : isSubmitAction && runtime.disabled)
+  const unavailable = plan
+    ? !plan.ok || !runtime.runActions || runtime.submitting
+    : !toolName || (!runtime.hasToolCaller && !runtime.triggerAction && runtime.disabled)
+  const isDisabled = Boolean(runtime.streaming) || (isToolAction
+    ? unavailable || runtime.prompting || runtime.callingToolButtonId !== null
+    : isSubmitAction && runtime.disabled)
   const titleText =
     (isSubmitAction || isToolAction) && runtime.prompting
       ? '助手回复中，请稍候'
       : isDisabled && !isBusy
-        ? '当前视图仅展示'
+        ? plan && !plan.ok ? plan.message : '当前视图仅展示'
         : label
 
   return (

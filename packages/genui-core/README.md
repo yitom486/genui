@@ -80,6 +80,133 @@ if (spec) {
 
 注册扩展组件时，`library.promptFor` 会保留自定义签名。跨多类任务可继续使用 `library.inlinePrompt` 和 `library.toolDescription`。提示词只指导模型选型，工具权限由宿主决定。
 
+## 短提示和紧凑行（可选）
+
+默认提示使用组件目录、标准对象行和 Markdown 围栏。已知任务可设置 `detail: 'brief'`，让模型按单个示例输出 JSONL 正文，省去内置目录和围栏。结构差异较大时，保留常规提示更合适。
+
+```ts
+import { buildGenUiPrompt, createGenUiStreamParser, genUiExample } from '@yitom/genui-core'
+
+const options = { intent: 'form', format: 'compact', detail: 'brief' } as const
+const systemPrompt = buildGenUiPrompt(options)
+const parser = createGenUiStreamParser({ format: options.format })
+const preview = parser.push(genUiExample(options) + '\n')
+const final = parser.finish()
+```
+
+`format: 'compact'` 在保留标准对象的同时，额外接受每行一个 JSON 数组。组件以 `[类型, 属性对象, 元素ID?, 子元素ID数组?]` 表示。后两项可从尾部省略，传子项时必须先提供元素 ID。属性中的 `id` 仍是控件状态键。子项只写 ID，组件另起一行。元信息、状态、公式和删除指令仍使用标准对象。
+
+```jsonl
+{"meta":{"title":"每周阅读量"}}
+["Stack",{},"plan",["daily","week"]]
+["Slider",{"id":"pages","min":5,"max":60,"defaultValue":15,"step":5},"daily"]
+["Metric",{"label":"每周","value":"{{pages * 5}} 页"},"week"]
+```
+
+`parseGenUiStream(source, { closed: true, format: 'compact' })` 也支持整段读取。紧凑行经过和标准对象相同的归一化、截断保护及校验。数组须在一行内写完。格式错误记录原始行号，其余有效行仍可预览。
+
+两个选项可以独立使用，适用于 `buildGenUiPrompt`、`library.promptFor` 和 `genUiExample`。常规正文提示仍带围栏，宿主应先去除围栏再解析。工具通道保持原有的结构化参数，显式搭配紧凑行或短提示会抛出 RangeError。短提示并不限制可解析的组件，宿主仍需控制工具权限。
+
+## 声明式查询与写入
+
+`Button.props.actions` 支持 1 到 8 步，单次查询只需放一个步骤。每步可以是 `query`、`mutation` 或 `setState`。不要同时声明旧的 `action`。宿主可用 `buildGenUiActionsPrompt(tools)` 追加本次开放的工具名和动作格式，并自行说明每个工具的参数和返回结构。没有注册工具时该函数返回空字符串。
+
+```ts
+import {
+  buildGenUiActionsPrompt, buildGenUiPrompt, prepareGenUiActions,
+  type GenUiSpec, type GenUiState, type GenUiTools,
+} from '@yitom/genui-core'
+
+const tools: GenUiTools = {
+  queries: { target: () => ({ pages: 240 }) },
+  mutations: { save: ({ args }) => {
+    if (!Number.isInteger(args.days) || Number(args.days) <= 0) throw Error()
+    return { days: args.days } // 本地模拟回执
+  } },
+}
+const prompt = [buildGenUiPrompt({ intent: 'form' }), buildGenUiActionsPrompt(tools)].join('\n')
+const spec: GenUiSpec = {
+  root: 'plan',
+  elements: { plan: { type: 'Button', props: { label: '查询并保存计划', actions: [
+    { type: 'query', toolName: 'target', resultKey: 'book' },
+    { type: 'mutation', toolName: 'save', args: { days: '{{ceil(book.pages / pages)}}' }, resultKey: 'saved' },
+    { type: 'setState', patch: { duration: '{{saved.days}}' } },
+  ] } } },
+}
+
+async function onClick(state: GenUiState, signal: AbortSignal) {
+  const plan = prepareGenUiActions(spec, 'plan', tools)
+  if (!plan.ok) throw Error(plan.path + ' ' + plan.message)
+  const outcome = await plan.run(state, signal)
+  if (!outcome.ok) throw Error(outcome.message)
+  return { ...state, ...outcome.patch }
+}
+// 传入 { pages: 20 } 时，duration 为 12。
+```
+
+- `library.validate(spec)` 给出静态诊断。`prepareGenUiActions` 额外检查工具注册、按钮和状态截断，生成参数快照，不触发工具。宿主在用户确认后才调用 `run`。执行时仍会检查每个工具是否可用。
+- `args` 和 `patch` 是 JSON 对象，支持嵌套。绑定占用整个字符串，例如 `"{{book.id}}"`。按步骤重新计算派生字段，严格求值，缺字段或除零会中止。工具结果按字面数据处理。状态字段名使用英文字母或下划线开头，后接字母、数字或下划线。
+- 每步参数、局部更新和需要保存的工具结果分别限制在 8 KiB 以内。指定 `resultKey` 时回调应返回 JSON 值。省略时忽略返回值。失败请抛错或拒绝 Promise，返回对象里的 `error` 只会被视为普通字段。
+- `stepIndex` 从 0 开始。只在全链成功时提交返回的 `patch`。只有可公开给卡片、共享状态和后续工具的数据才适合放入结果。取消及失败不会回滚外部写入。
+
+## 条件分支与查询缓存
+
+动作可选 `when`。每一步都用最新的暂存结果重新计算，条件必须返回布尔值。为假时跳过该步及其参数求值。表达式缺字段、计算失败或返回非布尔值都会中止整条链。即使某步可能跳过，仍须提前注册对应的工具。
+
+```json
+{
+  "type": "Button",
+  "props": {
+    "label": "有库存时预约",
+    "actions": [
+      { "type": "query", "toolName": "stock", "resultKey": "book" },
+      { "type": "mutation", "when": "book.left > 0", "toolName": "reserve", "args": { "id": "{{book.id}}" } },
+      { "type": "setState", "when": "book.left == 0", "patch": { "notice": "暂无余书" } }
+    ]
+  }
+}
+```
+
+成功结果中，`skipped: 'all'` 表示没有执行任何步骤，`skipped: 'mutations'` 表示执行了其他步骤但跳过了全部写入。条件判断不会替代服务端的业务校验。
+
+```ts
+import { GenUiQueryCache, prepareGenUiDataSource } from '@yitom/genui-core'
+
+const tools = {
+  queries: { stock: async () => ({ id: 42, left: 3 }) },
+  queryCache: new GenUiQueryCache(15_000, 32),
+}
+const plan = prepareGenUiDataSource({ toolName: 'stock', resultKey: 'book' }, tools, {}, 'library')
+if (plan.ok) {
+  const controller = new AbortController()
+  const patch = await plan.load(controller.signal)
+  console.log(patch.book)
+}
+```
+
+- 缓存默认关闭。构造参数依次为有效期毫秒数和最大条目数，容量默认 32。按工具、处理函数、按钮或卡片标识、步骤位置和序列化参数区分请求。相同的并发读取共享请求，最后一位读取者退出时取消。每位读取者得到独立的 JSON 副本。
+- 缓存适用于自动数据源及带 `resultKey` 的纯读取链中的查询。含写入的链总是重新查询，实际写入开始和结束时清空该实例的缓存，即使写入报错。调用 `queryCache.clear()` 也会取消未完成的读取。缓存只在实例内有效，不应跨用户共享。
+- `prepareGenUiDataSource` 只查找 `queries`，返回的 `load(signal, true)` 跳过已有缓存值。回调中的 `buttonId` 是卡片标识，`stepIndex` 为 -1。Core 不启动定时器，自动刷新由 React 或其他宿主管理。
+
+## 从明细计算指标
+
+```jsonl
+{"id":"orders","type":"Chart","props":{"chartType":"bar","xKey":"day","yKey":"n","data":[{"day":"D1","n":13},{"day":"D2","n":26}]}}
+{"id":"total","type":"Metric","props":{"label":"订单合计","aggregate":{"source":"orders","op":"sum","key":"n"}}}
+```
+
+`aggregate.source` 指向同一文档的 Chart 或 Table 元素 ID。汇总读取完整的 `data` 或 `rows`，不受图表展示上限、表格筛选和分页影响。示例的 `resolveGenUiMetric(spec, 'total', scope)` 返回 `{ value: 39, diagnostics: [] }`。传入当前已求值的状态，明细可以绑定状态数组。静态数据行中的纯表达式会严格求值，宿主传入的行内容始终按数据处理。
+
+- `sum`、`avg`、`min`、`max` 要求 `key` 指向有限数字列，`count` 统计行数。空数组求和或计数为 0，其他操作返回不可用。运算使用 JavaScript Number 精度。
+- 超过 500 行、数组被截断、来源缺失或列值无效时，返回 `value: undefined` 和诊断，不使用候选值兜底。
+- 建议省略 `value` 和 `valueFrom`。同时提供且解析出的值与汇总冲突时，以汇总为准，`library.validate(spec)` 也会报告冲突。框架只校验文档内的一致性，原始记录仍须由宿主核实。
+
+## 修复闭合后的展示记录
+
+末行多出一个右花括号时，只有删除后能完整解析为允许的展示组件才会修复。原始文本与修复位置均可留存。按钮、动作和状态行不参与此类修复。
+
+在确认流结束后，可用 `repairGenUiSource(source)` 取得 `{ source, repairs }`，再对返回的源码调用 `parseGenUiStream`。只尝试为最后一行的 Text、Metric、Compare、Chart 或 Table 补齐或移除一个最外层右花括号。前面各行须为空或独立 JSON 对象，多行文档不恢复带显式 ID 的末行。不会补写属性值、数组、容器或工具操作。紧凑行使用 `repairGenUiSource(source, { format: 'compact' })`，仅尝试补最外层 `]` 或将末尾写反的 `]}` 改为 `}]`。记录包含行号、变更字符和原因。原始解析器行为不变。
+
 仅对解析或归一化成功的完整文档调用 `repairGenUiSpec`。原对象保留，`repairs` 每项给出 `path`、`before`、`after` 和 `reason`。没有改动时复用原文档，再处理一遍不会追加修改。
 
 - `Grid.columns` 显式写 `"auto"` 时才推算列数。图表和指标并排时，默认让图表占两列。已填写的 `spans` 保留，缺少子项时推迟处理。
