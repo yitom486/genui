@@ -238,6 +238,20 @@ const diagnostics = [
 
 `finish(tail?)` 接收剩余的增量文本，将没有尾换行的末行纳入一次完整解析。传入完整正文时用 `update(source, { closed: true })`。新流开始前可调用 `reset()`。只有一份完整输入时继续使用 `parseGenUiStream(source, { closed: true })` 即可。
 
+## 选择扩展组件
+
+```ts
+import { createGenUiLibrary, selectGenUiDefinitions } from '@yitom/genui-core'
+
+const definitions = {
+  Bookshelf: { description: '阅读书架', props: { books: { type: 'array' } } },
+  StarRating: { description: '书单评分', props: {} },
+} as const
+export const library = createGenUiLibrary(selectGenUiDefinitions(definitions, ['Bookshelf']))
+```
+
+选择结果保留字段类型。未选中的扩展不会进入提示词，`library.validate` 会将其报告为未注册。未知名称和重复名称会在配置时抛错。空数组仅保留内置组件。宿主可为不同任务分别创建声明库，并将同一份选择传给 React。
+
 ## 声明扩展组件（0.1.2）
 
 - 将 `library.inlinePrompt` 用于正文生成，或将 `library.toolDescription` 作为工具说明。两者都包含内置组件和已声明的扩展。扩展名不能与内置组件重名。

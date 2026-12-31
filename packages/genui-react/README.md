@@ -39,6 +39,27 @@ export function WatchTime() {
 
 同一张卡片在流式更新和重新渲染时应保持 `cardId` 不变。复用同一位置展示另一张卡片时，请传入新的 `cardId`。切换后，新卡片可以独立提交，已卸载卡片的工具返回值也不会再写入共享状态。宿主已发出的请求仍可能在后台执行。
 
+## 按需加载扩展组件
+
+在组件外创建目录，传入由 Core 建立的声明库。每个已选扩展都需要一个加载函数，返回默认导出为对应渲染器的模块。可以通过 `GenUiRenderers<typeof library.definitions>['Bookshelf']` 定义渲染器类型。
+
+```tsx
+import { createLazyGenUiCatalog, GenUI } from '@yitom/genui-react'
+import { library } from './definitions' // 只选 Bookshelf
+
+const { catalog, preload } = createLazyGenUiCatalog(library, {
+  Bookshelf: () => import('./bookshelf'),
+})
+
+export function Reading({ source }: { source: string }) {
+  return <GenUI source={source} catalog={catalog} />
+}
+```
+
+当组件可见并通过声明字段校验时，React 才会请求模块。首个请求完成前会显示局部加载提示。需要提前加载时调用 `await preload('Bookshelf')`。预加载和渲染共享请求，预加载失败可以重试。若渲染时导入失败，错误边界只替换该组件。React.lazy 会记住失败结果，重试渲染需要重新创建目录。
+
+动态导入路径由宿主固定配置。启用打包器的代码分割后，浏览器可按需下载扩展。默认内置组件的加载方式保持不变。参见 [BeUI 示例](https://github.com/yitom486/genui/tree/main/integrations/beui)。
+
 ## 扩展组件和接收诊断（0.1.2）
 
 同时安装版本匹配的 `@yitom/genui-core` 和 `@yitom/genui-react`。在组件外创建声明和目录，避免刷新时重新创建渲染器。

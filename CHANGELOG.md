@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.2.0（2026-12-31）
+
+- Core 新增 `selectGenUiDefinitions`，按宿主清单选择扩展组件，供提示词与校验共用。
+- React 新增 `createLazyGenUiCatalog`，支持按需加载和预加载。新增[可独立验证的 BeUI 书架与评分示例](integrations/beui/README.md)。
+
+- 从 0.1.x 升级时请同步更新 Core 与 React。原有 `createGenUiCatalog`、33 个内置组件及 JSONL 协议保持兼容。BeUI 和 Motion 由使用扩展的宿主按需安装。
+
 ## 0.1.10（2026-12-31）
 
 - 归一化时复用元素计数，修复嵌套父元素未计入 250 个节点上限的问题。流式基准支持同进程对照指定版本。

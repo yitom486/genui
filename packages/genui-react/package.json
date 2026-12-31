@@ -1,6 +1,6 @@
 {
   "name": "@yitom/genui-react",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -42,7 +42,7 @@
   "license": "MIT",
   "description": "React components for streaming GenUI documents",
   "dependencies": {
-    "@yitom/genui-core": "^0.1.10",
+    "@yitom/genui-core": "^0.2.0",
     "@base-ui/react": "^1.10.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

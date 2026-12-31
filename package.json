@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint:ext": "bun scripts/check-ext.ts",
     "test": "vitest run",
+    "test:beui": "bun run build && bash integrations/beui/check.sh",
     "test:browser": "bun run demo && node scripts/check-browser.mjs && node scripts/check-playground.mjs",
     "demo": "bun run build && node scripts/build-demo.mjs",
     "bench:stream": "bun run build && node scripts/bench-stream.mjs",

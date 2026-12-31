@@ -22,8 +22,8 @@ node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { buildGenUiPrompt, genUiExample, repairGenUiSpec, createGenUiLibrary, createGenUiStreamParser, parseGenUiStream, GEN_UI_BUILTIN_TYPES } from '@yitom/genui-core'
-import { createGenUiCatalog, GenUI, GenUiTheme, DEFAULT_GEN_UI_CATALOG } from '@yitom/genui-react'
+import { buildGenUiPrompt, genUiExample, repairGenUiSpec, selectGenUiDefinitions, createGenUiLibrary, createGenUiStreamParser, parseGenUiStream, GEN_UI_BUILTIN_TYPES } from '@yitom/genui-core'
+import { createGenUiCatalog, createLazyGenUiCatalog, GenUI, GenUiTheme, DEFAULT_GEN_UI_CATALOG } from '@yitom/genui-react'
 const source = '{"state":{"episodes":3},"computed":{"minutes":"episodes*24"}}\n{"type":"Text","props":{"content":"{{minutes}} minutes"}}'
 assert.ok(parseGenUiStream(source, { closed: true }).spec)
 assert.match(renderToStaticMarkup(createElement(GenUI, { source })), /72 minutes/)
@@ -38,6 +38,23 @@ assert.ok(import.meta.resolve('@yitom/genui-react/styles.css'))
 const library = createGenUiLibrary({
   Duration: { description: '播放时长', props: { minutes: { type: 'number' } } },
 })
+const selected = createGenUiLibrary(selectGenUiDefinitions({
+  ...library.definitions,
+  Unused: { description: '未选中', props: {} },
+}, ['Duration']))
+assert.doesNotMatch(selected.inlinePrompt, /Unused\(/)
+let imports = 0
+const lazy = createLazyGenUiCatalog(selected, {
+  Duration: async () => {
+    imports++
+    return { default: () => null }
+  },
+})
+assert.deepEqual(Object.keys(lazy.catalog), ['Duration'])
+assert.equal(imports, 0)
+await Promise.all([lazy.preload('Duration'), lazy.preload('Duration')])
+assert.equal(imports, 1)
+await assert.rejects(lazy.preload('Unused'), /Unregistered/)
 const parser = createGenUiStreamParser()
 const head = '{"state":{"episodes":3},"computed":{"minutes":"episodes * 24"}}\n'
 const last = '{"type":"Duration","props":{"minutes":"{{minutes}}"}}'

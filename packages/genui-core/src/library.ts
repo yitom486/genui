@@ -54,6 +54,20 @@ function validName(name: string) {
     && !FORBIDDEN_GEN_UI_KEYS.has(name) && !Object.hasOwn(Object.prototype, name)
 }
 
+/** Share this selection between server prompts, validation and the host renderer. */
+export function selectGenUiDefinitions<const D extends GenUiDefinitions, const K extends keyof D & string>(
+  definitions: D, include: readonly K[],
+): Pick<D, K> {
+  const selected = {} as Pick<D, K>
+  for (const name of include) {
+    if (!validName(name) || !Object.hasOwn(definitions, name) || Object.hasOwn(selected, name)) {
+      throw new Error('Invalid, unknown or duplicate component: ' + name)
+    }
+    selected[name] = definitions[name]
+  }
+  return selected
+}
+
 function matches(type: GenUiField['type'], value: unknown): boolean {
   switch (type) {
     case 'string': return typeof value === 'string'

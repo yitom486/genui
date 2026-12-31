@@ -12,6 +12,16 @@
 | [@yitom/genui-core](packages/genui-core/README.md) | 校验、JSONL 解析、表达式、跨卡片状态与增量更新，无运行时依赖 |
 | [@yitom/genui-react](packages/genui-react/README.md) | React 组件、交互、33 种内置组件和 14 种 SVG 图表 |
 
+## 0.2.0 按需接入 BeUI
+
+从 0.1.x 升级时请同步更新两个包。原有 `createGenUiCatalog` 可继续使用，按需加载扩展时改用 `createLazyGenUiCatalog`。
+
+```sh
+bun add @yitom/genui-core@^0.2.0 @yitom/genui-react@^0.2.0
+```
+
+[周末书单示例](integrations/beui/README.md)演示如何让提示词、校验和 React 共用宿主选定的扩展。展开书架时加载 Bookshelf，选书后加载 StarRating。在仓库根目录运行 `bun run test:beui` 可使用本地打包产物进行端到端验证。默认组件和依赖保持不变。
+
 ## 0.1.10 验证结果
 
 [配对实验](benchmark/paired/README.md)记录了三个小模型在 GenUI 与 OpenUI Lang 上的业务正确数、Token 和原始输出。两边各有 42 次生成，结果仅适用于该任务集及提示。
