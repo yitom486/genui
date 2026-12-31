@@ -1,13 +1,13 @@
 import { memo, useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import {
-  applyPresentGenUiPatch, createGenUiStreamParser, repairGenUiSpec, type GenUiStreamResult, toInlinePresentGenUi, type PresentGenUi,
-  type PresentGenUiPatchEnvelope, type GenUiChrome,
+  applyPresentGenUiPatch, createGenUiStreamParser, rejectsGenUiTruncation, repairGenUiSpec, type GenUiStreamResult, toInlinePresentGenUi, type PresentGenUi,
+  type PresentGenUiPatchEnvelope, type GenUiChrome, type GenUiLimitOptions,
 } from '@yitom/genui-core'
 import { cn } from './primitives/cn.js'
 import { GenUiCard } from './gen-ui/gen-ui-card.js'
 import type { GenUiCardProps } from './gen-ui/gen-ui-types.js'
 
-export interface GenUiSourceProps {
+export interface GenUiSourceProps extends GenUiLimitOptions {
   cardId: string
   raw: string
   closed: boolean
@@ -24,7 +24,7 @@ export interface GenUiSourceProps {
 
 /** Render a fenced body after the host has removed its transport framing. */
 export function GenUiSource({
-  cardId, raw, closed, autoRepair, patches, chrome, bare, className, onParseResult, children,
+  cardId, raw, closed, autoRepair, patches, chrome, bare, className, onParseResult, children, onArrayTruncation, onTruncation,
 }: GenUiSourceProps) {
   // Supply cumulative input, never append deltas in render. React can replay or abandon renders.
   const parser = useMemo(() => createGenUiStreamParser(), [cardId])
@@ -50,7 +50,9 @@ export function GenUiSource({
     return spec === cur.spec ? cur : { ...cur, spec }
   }, [cardId, parsed, relevantPatches, autoRepair, closed])
 
-  if (parsed.failed) {
+  // Evaluate the final snapshot so a later patch can supply complete data.
+  const rejected = present?.spec.truncations?.some(issue => rejectsGenUiTruncation({ onArrayTruncation, onTruncation }, issue))
+  if (parsed.failed || rejected) {
     return (
       <div
         role="status"
@@ -60,7 +62,7 @@ export function GenUiSource({
           className,
         )}
       >
-        暂时无法渲染交互卡片。
+        {rejected ? '数据不完整，已停止展示。请减少数据量后重试。' : '暂时无法渲染交互卡片。'}
       </div>
     )
   }
@@ -108,7 +110,7 @@ export function GenUiSource({
   return children(present, parsed.title)
 }
 
-export interface GenUIProps extends Omit<GenUiCardProps, 'result'> {
+export interface GenUIProps extends Omit<GenUiCardProps, 'result'>, GenUiLimitOptions {
   source: string
   onParseResult?: GenUiSourceProps['onParseResult']
   cardId?: string
@@ -120,10 +122,11 @@ export interface GenUIProps extends Omit<GenUiCardProps, 'result'> {
 const PreviewCard = memo(GenUiCard)
 
 /** A running stream is inert. Pass the accumulated JSONL source on each update. */
-export function GenUI({ source, cardId, autoRepair, patches, onParseResult, streaming = false, ...props }: GenUIProps) {
+export function GenUI({ source, cardId, autoRepair, patches, onParseResult, onArrayTruncation, onTruncation, streaming = false, ...props }: GenUIProps) {
   const fallbackId = useId()
   return (
     <GenUiSource cardId={cardId ?? fallbackId} raw={source} closed={!streaming}
+      onArrayTruncation={onArrayTruncation} onTruncation={onTruncation}
       autoRepair={autoRepair} patches={patches} onParseResult={onParseResult} chrome={props.chrome} bare={props.bare} className={props.className}>
       {(result) => <PreviewCard {...props} result={result} streaming={streaming}
         renderHeaderActions={streaming ? undefined : props.renderHeaderActions}

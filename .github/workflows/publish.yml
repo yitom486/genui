@@ -31,7 +31,8 @@ jobs:
       - run: bun run typecheck
       - run: bun run lint:ext
       - run: bun run test -- --maxWorkers=2
-      - run: bun run build
+      - run: bun run test:browser
+      - run: bun run check:benchmark
       - run: bash scripts/check-packages.sh
       - run: bun scripts/publish.ts
         env:

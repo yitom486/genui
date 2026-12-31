@@ -27,6 +27,11 @@ import { createGenUiCatalog, GenUI, GenUiTheme, DEFAULT_GEN_UI_CATALOG } from '@
 const source = '{"state":{"episodes":3},"computed":{"minutes":"episodes*24"}}\n{"type":"Text","props":{"content":"{{minutes}} minutes"}}'
 assert.ok(parseGenUiStream(source, { closed: true }).spec)
 assert.match(renderToStaticMarkup(createElement(GenUI, { source })), /72 minutes/)
+const partial = JSON.stringify({ type: 'Chart', props: { data: Array(600).fill({ x: 'A', y: 1 }) } })
+assert.match(renderToStaticMarkup(createElement(GenUI, { source: partial })), /原始输入 600 条/)
+assert.match(renderToStaticMarkup(createElement(GenUI, { source: partial, onArrayTruncation: 'reject' })), /已停止展示/)
+const invalid = JSON.stringify({ type: 'Metric', computed: { rate: '1/0' }, props: { label: '比率', value: '{{rate}}' } })
+assert.match(renderToStaticMarkup(createElement(GenUI, { source: invalid, strictComputed: true })), /除数/)
 assert.deepEqual(Object.keys(DEFAULT_GEN_UI_CATALOG).sort(), [...GEN_UI_BUILTIN_TYPES].sort())
 assert.ok(import.meta.resolve('@yitom/genui-react/styles.css'))
 

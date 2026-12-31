@@ -1,4 +1,5 @@
 import { expandPanels, panelField, withoutChildren } from './panel-content.js'
+import { previousCounts, propsPath, under, type GenUiTruncation, type GenUiLimitOptions } from './data-limits.js'
 import {
   FORBIDDEN_GEN_UI_KEYS,
   GEN_UI_CHROME_MODES,
@@ -9,7 +10,7 @@ import {
   isPlainGenUiObject,
   normalizeGenUiSharedScope,
   normalizeGenUiSpec,
-  sanitizeGenUiRecord,
+  mergeGenUiStatePatch,
   type GenUiChrome,
   type GenUiDiagnostic,
   type GenUiElement,
@@ -36,7 +37,7 @@ export interface GenUiStreamResult {
   failed: boolean
 }
 
-export interface ParseGenUiStreamOptions {
+export interface ParseGenUiStreamOptions extends GenUiLimitOptions {
   closed?: boolean
   defaultTitle?: string
 }
@@ -298,7 +299,9 @@ function mergeComputedPatch(
     if (rawExpr === null) {
       delete target[key]
     } else if (typeof rawExpr === 'string' && rawExpr.trim()) {
-      target[key] = rawExpr.trim().slice(0, GEN_UI_MAX_EXPR_CHARS)
+      // Retain a bounded invalid marker until a later row replaces the formula.
+      const expression = rawExpr.trim()
+      target[key] = expression.length > GEN_UI_MAX_EXPR_CHARS ? '!'.repeat(GEN_UI_MAX_EXPR_CHARS + 1) : expression
     }
   }
 }
@@ -329,15 +332,15 @@ export function parseGenUiStream(
     }
   }
 
-  const whole = parseWhole(trimmed, defaultTitle, closed)
+  const whole = parseWhole(trimmed, defaultTitle, closed, opts)
   if (whole) return whole
   const doc = createDocument(defaultTitle)
   const end = closed ? raw.length : raw.lastIndexOf('\n') + 1
   applyLines(doc, raw.slice(0, end), closed)
-  return snapshot(doc, closed)
+  return snapshot(doc, closed, opts)
 }
 
-function parseWhole(trimmed: string, defaultTitle: string, closed: boolean): GenUiStreamResult | undefined {
+function parseWhole(trimmed: string, defaultTitle: string, closed: boolean, options: GenUiLimitOptions): GenUiStreamResult | undefined {
   // 整块 JSON 兜底：若整体本身就是一个合法的完整 Spec/Envelope JSON 对象（常见于未按行改写的模型或美化多行 JSON）
   if (trimmed.startsWith('{')) {
     const whole = tryParseJsonObject(trimmed)
@@ -354,7 +357,7 @@ function parseWhole(trimmed: string, defaultTitle: string, closed: boolean): Gen
             ? { ...whole.spec, sharedScope: acc.sharedScope }
             : whole.spec)
         : whole
-      const normalized = normalizeGenUiSpec(specCandidate)
+      const normalized = normalizeGenUiSpec(specCandidate, options)
       if (!normalized.ok) {
         return {
           spec: null,
@@ -384,6 +387,7 @@ function parseWhole(trimmed: string, defaultTitle: string, closed: boolean): Gen
 }
 
 interface StreamDocument {
+  truncations: GenUiTruncation[]
   standalone: Set<string>
   meta: StreamMeta
   elements: Record<string, GenUiElement>
@@ -399,7 +403,7 @@ interface StreamDocument {
 
 function createDocument(title: string): StreamDocument {
   return {
-    standalone: new Set(), meta: { title }, elements: {}, state: {}, computed: {}, syntax: [], diagnostics: [],
+    standalone: new Set(), meta: { title }, elements: {}, state: {}, computed: {}, syntax: [], diagnostics: [], truncations: [],
     appliedLines: 0, hasExplicitRootId: false, lineCount: 0, offset: 0,
   }
 }
@@ -428,8 +432,15 @@ function collectReferences(raw: unknown, refs: Set<string>, depth = 1) {
   }
 }
 
+function clearElementCounts(doc: StreamDocument, id: string) {
+  if (!doc.truncations.length) return
+  const prefix = propsPath(id)
+  doc.truncations = doc.truncations.filter(issue => !under(issue.path, prefix))
+}
+
 function writeElement(
   doc: StreamDocument, id: string, raw: unknown, path: string, reserved: Set<string>, batchRefs?: Set<string>,
+  previous?: ReadonlyMap<string, number>,
 ) {
   const replacingChildren = Boolean(doc.elements[id]?.children?.length)
   // Flattening writes descendants first. Stage nested edits so a bad child
@@ -441,10 +452,22 @@ function writeElement(
     if (!batchRefs) collectReferences(raw, refs)
     pruneInline(doc, elements, id, refs)
   }
-  const error = flattenGenUiElementIntoMap(id, raw, elements, reserved, doc.diagnostics, path)
+  const warnings: GenUiDiagnostic[] = []
+  const error = flattenGenUiElementIntoMap(id, raw, elements, reserved, warnings, path, 1, previous)
   if (error) {
     doc.diagnostics.push(error)
     return false
+  }
+  // Counts describe the current snapshot, not the history of the stream.
+  clearElementCounts(doc, id)
+  if (staged && doc.truncations.length) {
+    for (const key of Object.keys(doc.elements)) {
+      if (doc.elements[key] !== elements[key]) clearElementCounts(doc, key)
+    }
+  }
+  for (const issue of warnings) {
+    if ('retainedCount' in issue) doc.truncations.push(issue)
+    else doc.diagnostics.push(issue)
   }
   doc.elements = elements
   doc.standalone.add(id)
@@ -473,7 +496,12 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
         delete elements[targetId]
         doc.standalone.delete(targetId)
         if (targetId === 'root') doc.hasExplicitRootId = false
-        if (hadChildren) pruneInline(doc, elements, targetId, new Set())
+        clearElementCounts(doc, targetId)
+        if (hadChildren) {
+          const before = Object.keys(elements)
+          pruneInline(doc, elements, targetId, new Set())
+          for (const id of before) if (!elements[id]) clearElementCounts(doc, id)
+        }
         const removed = new Set([targetId])
         for (const [id, el] of Object.entries(elements)) {
           if (el.children) elements[id] = withoutChildren(el, removed)
@@ -505,12 +533,10 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
 
     // 3. 状态 / 计算公式行
     if (parsed.op === 'state' && isPlainGenUiObject(parsed.patch)) {
-      const sanitized = sanitizeGenUiRecord(parsed.patch)
-      if (sanitized) Object.assign(state, sanitized)
+      doc.truncations = mergeGenUiStatePatch(state, parsed.patch, doc.truncations)
       consumed = true
     } else if (isPlainGenUiObject(parsed.state)) {
-      const sanitized = sanitizeGenUiRecord(parsed.state)
-      if (sanitized) Object.assign(state, sanitized)
+      doc.truncations = mergeGenUiStatePatch(state, parsed.state, doc.truncations, parsed.truncations)
       consumed = true
     }
 
@@ -528,6 +554,7 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
         acc.explicitRoot = parsed.root.trim()
       }
       const entries = Object.entries(parsed.elements)
+      const previous = previousCounts(parsed.truncations)
       const reserved = new Set(entries.map(([key]) => key.trim()))
       // A reference keeps an existing child alive but must not reserve its name
       // against an inline declaration in the very same batch.
@@ -535,7 +562,7 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
       for (const [, rawEl] of entries) collectReferences(rawEl, refs)
       for (const [rawId, rawEl] of entries) {
         const elId = rawId.trim()
-        if (elId) writeElement(doc, elId, rawEl, `line:${lineNo}.elements.${elId}`, reserved, refs)
+        if (elId) writeElement(doc, elId, rawEl, `line:${lineNo}.elements.${elId}`, reserved, refs, previous)
       }
       consumed = true
     }
@@ -572,7 +599,7 @@ function applyLines(doc: StreamDocument, input: string, closed: boolean) {
 }
 
 // Synthetic roots and validation warnings belong to this preview only.
-function snapshot(doc: StreamDocument, closed: boolean): GenUiStreamResult {
+function snapshot(doc: StreamDocument, closed: boolean, options: GenUiLimitOptions): GenUiStreamResult {
   const { meta: acc, state, computed, appliedLines, hasExplicitRootId } = doc
   const diagnostics = [...doc.syntax, ...doc.diagnostics]
   let elements = doc.elements
@@ -586,7 +613,7 @@ function snapshot(doc: StreamDocument, closed: boolean): GenUiStreamResult {
       ...(acc.submitLabel !== undefined ? { submitLabel: acc.submitLabel } : {}),
       elementCount: 0,
       appliedLines,
-      diagnostics,
+      diagnostics: [...diagnostics, ...doc.truncations],
       failed: closed,
     }
   }
@@ -656,7 +683,7 @@ function snapshot(doc: StreamDocument, closed: boolean): GenUiStreamResult {
       ...(acc.submitLabel !== undefined ? { submitLabel: acc.submitLabel } : {}),
       elementCount: elementKeys.length,
       appliedLines,
-      diagnostics,
+      diagnostics: [...diagnostics, ...doc.truncations],
       failed: closed,
     }
   }
@@ -664,10 +691,11 @@ function snapshot(doc: StreamDocument, closed: boolean): GenUiStreamResult {
   const normalized = normalizeGenUiSpec({
     root: resolvedRoot,
     elements,
+    truncations: doc.truncations,
     ...(Object.keys(state).length > 0 ? { state } : {}),
     ...(Object.keys(computed).length > 0 ? { computed } : {}),
     ...(acc.sharedScope ? { sharedScope: acc.sharedScope } : {}),
-  })
+  }, options)
 
   if (!normalized.ok) {
     return {
@@ -707,7 +735,7 @@ export interface GenUiStreamParser {
 }
 
 /** One parser per stream. Treat returned snapshots as read-only. */
-export function createGenUiStreamParser(options: { defaultTitle?: string } = {}): GenUiStreamParser {
+export function createGenUiStreamParser(options: Omit<ParseGenUiStreamOptions, 'closed'> = {}): GenUiStreamParser {
   const title = options.defaultTitle?.trim() || GEN_UI_DEFAULT_INLINE_TITLE
   let source = ''
   let preview = ''
@@ -743,10 +771,10 @@ export function createGenUiStreamParser(options: { defaultTitle?: string } = {})
         const tail = next.slice(doc.offset)
         if (!result?.spec || tail.trim()) {
           applyLines(doc, tail, true)
-          result = snapshot(doc, true)
+          result = snapshot(doc, true, options)
         }
       } else {
-        result = parseGenUiStream(next, { closed: true, defaultTitle: title })
+        result = parseGenUiStream(next, { ...options, closed: true, defaultTitle: title })
       }
       finished = true
       preview = ''
@@ -759,7 +787,7 @@ export function createGenUiStreamParser(options: { defaultTitle?: string } = {})
     preview = next.slice(0, end)
     // A solitary spec/envelope has different semantics from a row within a JSONL stream.
     if (possibleEnvelope && preview.trimEnd().endsWith('}')) {
-      const whole = parseWhole(preview.trim(), title, false)
+      const whole = parseWhole(preview.trim(), title, false, options)
       if (whole) {
         result = whole
         return result
@@ -772,7 +800,7 @@ export function createGenUiStreamParser(options: { defaultTitle?: string } = {})
     if (changed && (doc.lineCount <= MAX_MULTILINE_OBJECT_LINES || !doc.syntax.length)) {
       possibleEnvelope = false
     }
-    result = snapshot(doc, false)
+    result = snapshot(doc, false, options)
     return result
   }
 

@@ -1,4 +1,4 @@
-import { evaluateGenUiComputed, resolveGenUiValue } from './expression.js'
+import { evaluateGenUiComputedDetailed, evaluateGenUiExprDetailed, resolveGenUiValue } from './expression.js'
 import { validateBuiltin } from './validate-builtin.js'
 import { collectInitialGenUiState } from './initial-state.js'
 import {
@@ -127,10 +127,21 @@ export function createGenUiLibrary<const D extends GenUiDefinitions>(input: D): 
       const values = resolveFields(definitions[name], props, resolvedState)
       return accepts(name, values) ? values : undefined
     },
-    validate(spec, resolvedState = evaluateGenUiComputed(spec.computed, collectInitialGenUiState(spec))) {
-      const issues: GenUiDiagnostic[] = []
+    validate(spec, resolvedState) {
+      const issues: GenUiDiagnostic[] = [...(spec.truncations ?? [])]
+      if (!resolvedState) {
+        const result = evaluateGenUiComputedDetailed(spec.computed, collectInitialGenUiState(spec))
+        issues.push(...result.diagnostics)
+        resolvedState = result.scope
+      }
       for (const [id, element] of Object.entries(spec.elements)) {
         const path = 'elements.' + id
+        const condition = element.visibleWhen ?? element.props?.visibleWhen
+        if (typeof condition === 'string' && condition.trim()) {
+          const expr = condition.trim().replace(/^\{\{([^{}]+)\}\}$/, '$1')
+          const checked = evaluateGenUiExprDetailed(expr, resolvedState)
+          if (!checked.ok) issues.push({ ...checked.diagnostic, path: path + (element.visibleWhen ? '.visibleWhen' : '.props.visibleWhen') })
+        }
         element.children?.forEach((child, index) => {
           if (!Object.hasOwn(spec.elements, child)) {
             issues.push({ path: path + '.children[' + index + ']', message: '缺少子元素 ' + child })

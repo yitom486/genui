@@ -18,7 +18,8 @@ import {
   resultCardClassName,
 } from '../primitives/result-card.js'
 import { DEFAULT_GEN_UI_CATALOG } from './gen-ui-catalog.js'
-import { evaluateGenUiComputed, evaluateGenUiCondition, resolveGenUiValue } from '@yitom/genui-core/expression'
+import { CalloutComp } from './gen-ui-display-components.js'
+import { evaluateGenUiComputed, evaluateGenUiComputedDetailed, evaluateGenUiCondition, resolveGenUiValue } from '@yitom/genui-core/expression'
 import { firstInvalidField, ShowValidation } from './form-validation.js'
 import { TableViews, useCardTableViews } from './table-view.js'
 import { useGenUiScope } from '../scope.js'
@@ -216,6 +217,7 @@ function GenUiCardInstance({
   streaming = false,
   prompting,
   initialState: externalInitialState,
+  strictComputed = false,
   onStateChange,
   catalog,
   onSubmit,
@@ -302,9 +304,11 @@ function GenUiCardInstance({
     [activeScope, sharedScopeName, state, sharedScopeState],
   )
 
-  const resolvedState = useMemo(
-    () => evaluateGenUiComputed(result.spec.computed, effectiveState),
-    [result.spec.computed, effectiveState],
+  const { scope: resolvedState, diagnostics: calculationErrors } = useMemo(
+    () => strictComputed
+      ? evaluateGenUiComputedDetailed(result.spec.computed, effectiveState)
+      : { scope: evaluateGenUiComputed(result.spec.computed, effectiveState), diagnostics: [] },
+    [result.spec.computed, effectiveState, strictComputed],
   )
   const dirtyRef = useRef(false)
   const onStateChangeRef = useRef(onStateChange)
@@ -551,9 +555,28 @@ function GenUiCardInstance({
   const rootEl = result.spec.elements[result.spec.root]
   const isSelfFramedRoot = isSelfFramedRootElement(rootEl, result.spec.elements, framedTypes)
   const isPureChipsRoot = rootEl?.type === 'ActionChips'
+  const partial = result.spec.truncations
 
   const innerContent = (
     <TableViews.Provider value={tableViews}>
+      {!streaming && calculationErrors.length > 0 && (
+        <div role="status" className="mb-2">
+          <CalloutComp id="calculation-error" runtime={runtime} props={{
+            tone: 'warning', title: '部分指标暂时无法计算',
+            content: [...new Set(calculationErrors.map(issue => issue.message))].join('。'),
+          }} />
+        </div>
+      )}
+      {partial?.length ? (
+        <div role="status" className="mb-2">
+          <CalloutComp id="array-limit" runtime={runtime} props={{
+            tone: 'warning',
+            title: '数据不完整',
+            content: partial.length === 1 ? partial[0].message
+              : `有 ${partial.length} 组数据被截断。计算和筛选结果可能不完整。`,
+          }} />
+        </div>
+      ) : null}
       {submitError ? (
         <p role="alert" className="mb-2 text-xs text-destructive">
           {submitError}

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   evaluateGenUiComputed,
+  evaluateGenUiComputedDetailed,
+  evaluateGenUiExprDetailed,
   evaluateGenUiCondition,
   evaluateGenUiExpr,
   interpolateGenUiString,
@@ -8,6 +10,39 @@ import {
 } from './expression.js'
 
 describe('gen-ui-expr safe local evaluator', () => {
+  it('distinguishes zero, absent fields, invalid numbers and syntax without exposing data', () => {
+    const scope = { revenue: 10, cost: 0, data: { n: 'private' } }
+    for (const [expr, code] of [
+      ['revenue / cost', 'DIVISION_BY_ZERO'], ['revenue % cost', 'DIVISION_BY_ZERO'],
+      ['data.price + 1', 'MISSING_FIELD'], ['sum([1, data.n])', 'INVALID_NUMBER'],
+      ['data.n * 2', 'INVALID_NUMBER'], ['revenue *', 'INVALID_EXPRESSION'],
+      ['mystery(revenue)', 'UNKNOWN_FUNCTION'], ['1'.repeat(1201), 'EXPRESSION_LIMIT'],
+    ]) {
+      const result = evaluateGenUiExprDetailed(expr, scope)
+      expect(result).toMatchObject({ ok: false, diagnostic: { code } })
+      expect(JSON.stringify(result)).not.toContain('private')
+    }
+    expect(evaluateGenUiExprDetailed('cost / revenue', scope)).toEqual({ ok: true, value: 0 })
+  })
+
+  it('diagnoses only evaluated branches and preserves legitimate fallback expressions', () => {
+    for (const expr of ['n ? 1/n : 2', 'if(n, absent, 2)', 'n && missing', '!n || 1/n']) {
+      expect(evaluateGenUiExprDetailed(expr, { n: 0 })).toEqual({ ok: true, value: evaluateGenUiExpr(expr, { n: 0 }) })
+    }
+  })
+
+  it('omits invalid computed values and isolates dependent keys, cycles and shadowing', () => {
+    const result = evaluateGenUiComputedDetailed({
+      rate: 'value/base', total: 'rate + 1', a: 'b', b: 'a', broken: '1 +',
+      count: 'count + 1', safe: 'value*2', self: 'self + 1',
+    }, { rate: 12, count: 1, value: 2, base: 0 })
+    expect(result.scope).toEqual({ count: 2, safe: 4, value: 2, base: 0 })
+    expect(result.diagnostics.map(d => [d.path, d.code])).toEqual(expect.arrayContaining([
+      ['computed.rate', 'DIVISION_BY_ZERO'], ['computed.total', 'MISSING_FIELD'],
+      ['computed.a', 'COMPUTED_CYCLE'], ['computed.b', 'COMPUTED_CYCLE'],
+      ['computed.self', 'COMPUTED_CYCLE'], ['computed.broken', 'INVALID_EXPRESSION'],
+    ]))
+  })
   it('evaluates arithmetic, comparisons, ternary, and built-in functions', () => {
     const scope = { opts: ['eu', 'cache'], threshold: 400 }
     expect(evaluateGenUiExpr("450 - (has(opts, 'eu') ? 35 : 0) - (has(opts, 'cache') ? 15 : 0)", scope)).toBe(400)

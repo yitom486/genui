@@ -1,4 +1,5 @@
 import type { GenUiElement } from './gen-ui.js'
+import { GEN_UI_MAX_ARRAY_ITEMS } from './data-limits.js'
 
 type Row = Record<string, unknown>
 
@@ -16,16 +17,17 @@ export function panelField(type: unknown) {
 
 // Lift panel content before props sanitization. Nested components then pass through
 // the same depth, size, identity and cycle checks as explicit children.
-export function expandPanels(raw: Row, invalid?: (path: string) => void) {
+export function expandPanels(raw: Row, invalid?: (path: string) => void, truncated?: (field: string, count: number) => void) {
   const field = panelField(raw.type)
   if (!field || !record(raw.props)) return raw
   const items = raw.props[field]
   if (!Array.isArray(items)) return raw
-  const panels = items.slice(0, 500)
+  const panels = items.slice(0, GEN_UI_MAX_ARRAY_ITEMS)
   const inline = panels.some(item => record(item) && (
     record(item.content) || Array.isArray(item.content) || (field === 'tabs' && typeof item.content === 'string')
   ))
   if (!inline) return raw
+  if (panels.length < items.length) truncated?.(field, items.length)
 
   const children: Row[] = []
   const metadata = panels.map((item, index) => {

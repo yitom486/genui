@@ -19,6 +19,63 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('lets users correct a zero denominator without presenting a fake zero in strict mode', () => {
+  const source = JSON.stringify({ type: 'Stack', computed: { rate: '10 / (open ? 2 : 0)' }, children: [
+    { type: 'Switch', props: { id: 'open', label: '启用' } },
+    { type: 'Metric', props: { label: '比率', value: '{{rate}}' } },
+  ] })
+  act(() => root.render(<GenUI source={source} strictComputed bare />))
+  expect(node.textContent).toContain('除数')
+  expect(node.textContent).not.toContain('比率0')
+  act(() => node.querySelector<HTMLButtonElement>('[role=switch]')!.click())
+  expect(node.textContent).not.toContain('除数')
+  expect(node.textContent).toContain('比率5')
+})
+
+it('rejects oversized text when the host requires complete data', () => {
+  const source = JSON.stringify({ type: 'Text', props: { content: 'a'.repeat(8001) } })
+  act(() => root.render(<GenUI source={source} onTruncation="reject" bare />))
+  expect(node.textContent).toContain('已停止展示')
+})
+
+it('distinguishes input, retained and displayed counts and clears a repaired chart', () => {
+  const data = Array.from({ length: 600 }, (_, i) => ({ x: String(i), y: i }))
+  const source = JSON.stringify({ id: 'plot', type: 'Chart', props: { rows: data } })
+  act(() => root.render(<GenUI cardId="card" source={source} bare autoRepair />))
+  expect(node.textContent).toContain('数据不完整')
+  expect(node.textContent).toContain('输入 600 项，仅保留 500 项')
+  expect(node.textContent).toContain('仅显示前 40 条，原始输入 600 条')
+  expect(node.textContent).not.toContain('共 500 条')
+  act(() => root.render(<GenUI cardId="card" source={source} bare patches={[{
+    schemaVersion: 1, kind: 'gen-ui-patch', targetId: 'card',
+    patch: { upsertElements: { plot: { type: 'Chart', props: { data: data.slice(0, 45) } } } },
+  }]} />))
+  expect(node.textContent).not.toContain('数据不完整')
+  expect(node.textContent).toContain('共 45 条')
+})
+
+it('keeps a warning visible when a truncated state hides the root and blocks strict previews', () => {
+  const source = JSON.stringify({ type: 'Text', visibleWhen: 'sum(flags) > 0',
+    props: { content: '发现异常' }, state: { flags: [...Array(500).fill(0), 1] } })
+  act(() => root.render(<GenUI source={source} bare />))
+  expect(node.textContent).toContain('输入 501 项，仅保留 500 项')
+  act(() => root.render(<GenUI source={source} bare onArrayTruncation="reject" />))
+  expect(node.textContent).toContain('已停止展示')
+  expect(node.querySelector('[data-gen-ui-fields]')).toBeNull()
+})
+
+it('labels filtering on partial state and rejects truncated patches in strict mode', () => {
+  const source = JSON.stringify({ type: 'Table', props: { rows: '{{records}}', pageSize: 5, search: 'missing' } })
+  const patches = [{ schemaVersion: 1, kind: 'gen-ui-patch', targetId: 'card',
+    patch: { state: { records: Array(600).fill({ name: 'A' }) } } }] as const
+  act(() => root.render(<GenUI cardId="card" source={source} patches={patches} bare />))
+  expect(node.textContent).toContain('已载入 500 条，原始输入 600 条')
+  expect(node.textContent).toContain('已载入的数据中没有匹配的记录')
+  act(() => root.render(<GenUI cardId="card" source={source} patches={patches} bare onArrayTruncation="reject" />))
+  expect(node.textContent).toContain('已停止展示')
+  expect(node.querySelector('table')).toBeNull()
+})
+
 it('isolates renderer errors, hides raw exceptions and recovers on a later line', () => {
   const catalog: GenUiCatalog = {
     Reading: ({ props }) => {

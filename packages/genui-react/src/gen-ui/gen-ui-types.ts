@@ -69,6 +69,8 @@ export type GenUiCatalog = Record<string, ComponentType<GenUiComponentProps>>
 
 export interface GenUiCardProps {
   result: PresentGenUi
+  /** Omit invalid computed values and report calculation errors above the controls. */
+  strictComputed?: boolean
   streaming?: boolean
   prompting?: boolean
   /** 可选：恢复外部持久化的交互状态（与 `spec.state` 合并覆盖） */

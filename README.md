@@ -72,10 +72,15 @@ bun install --frozen-lockfile
 bun run typecheck
 bun run lint:ext
 bun run test -- --maxWorkers=2
-bun run build
+bun run test:browser
+bun run check:benchmark
 bun run check:release
 bash scripts/check-packages.sh
 ```
+
+浏览器回归构建四个示例并检查 320、390、768、1366 像素宽度和关键交互。默认使用 `/usr/bin/google-chrome`，可通过 `CHROME_BIN` 指定可执行文件，或运行 `bunx playwright install chromium` 安装备用浏览器。
+
+`check:benchmark` 离线检查 150 个参考用例和反例。真实模型评测单独运行，详见[任务、复现命令与结果](benchmark/README.md)。数据完整性策略和计算诊断见 [Core 文档](packages/genui-core/README.md)，卡片拦截与交互纠错见 [React 文档](packages/genui-react/README.md)。
 
 最后一步在临时目录里安装 npm 压缩包并用 Node 做服务端渲染测试，可发现工作区别名掩盖的依赖缺失。
 

@@ -21,7 +21,7 @@ import { cn } from '../primitives/cn.js'
 import { cellText, progressValue, tableColumns, tableFilter, visibleRows } from './table-data.js'
 import { MetricTrend } from './metric-trend.js'
 import { GenUiChart, type GenUiChartSeries } from './gen-ui-chart.js'
-import { chartSelectionKey } from '@yitom/genui-core'
+import { chartSelectionKey, getGenUiRowTruncation } from '@yitom/genui-core'
 import { resolveGenUiValue } from '@yitom/genui-core/expression'
 import { num, rNum, rStr, resolveRows, renderGenUiRichText, renderInlineFormattedText, str } from './gen-ui-helpers.js'
 import type { GenUiComponentProps } from './gen-ui-types.js'
@@ -356,6 +356,8 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
   const caption = rStr(props.caption, scope)
   const search = rStr(props.search, scope).trim()
   const rows = useMemo(() => resolveRows(props.rows, scope), [props.rows, scope])
+  const partial = runtime.result.spec.truncations &&
+    getGenUiRowTruncation(runtime.result.spec, id, 'rows', resolveGenUiValue(props.rows, scope))
   const columns = useMemo(() => tableColumns(props.columns, rows), [props.columns, rows])
   const sortable = props.sortable !== false
   const size = rNum(props.pageSize, scope, 0)
@@ -385,6 +387,11 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
 
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card text-xs" data-testid="gen-ui-table">
+      {partial && (
+        <p className="px-3 py-2 text-muted-foreground">
+          已载入 {rows.length} 条，原始输入 {partial.originalCount} 条。排序和筛选仅覆盖已载入的数据。
+        </p>
+      )}
       {(caption || showCount) && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/60 px-3 py-2.5">
           {caption && <span id={captionId} className="font-semibold text-foreground wrap-anywhere">{caption}</span>}
@@ -468,15 +475,19 @@ export function TableComp({ id, props, runtime }: GenUiComponentProps) {
         </nav>
       )}
       {!shown.length && (
-        <p className="px-3 py-6 text-center text-muted-foreground">{(search || criteria.length) && rows.length ? '没有匹配的记录' : '暂无数据'}</p>
+        <p className="px-3 py-6 text-center text-muted-foreground">{(search || criteria.length) && rows.length
+          ? partial ? '已载入的数据中没有匹配的记录' : '没有匹配的记录'
+          : '暂无数据'}</p>
       )}
     </div>
   )
 }
 
-export function ChartComp({ props, runtime }: GenUiComponentProps) {
+export function ChartComp({ id, props, runtime }: GenUiComponentProps) {
   const scope = runtime.resolvedState
   const data = useMemo(() => resolveRows(props.data, scope), [props.data, scope])
+  const partial = runtime.result.spec.truncations &&
+    getGenUiRowTruncation(runtime.result.spec, id, 'data', resolveGenUiValue(props.data, scope))
   const series = Array.isArray(props.series) ? (props.series as GenUiChartSeries[]) : undefined
   const selectionKey = chartSelectionKey(props.selectionKey)
   const selected = selectionKey ? scope[selectionKey] : null
@@ -491,6 +502,7 @@ export function ChartComp({ props, runtime }: GenUiComponentProps) {
 
   return (
     <GenUiChart
+      originalCount={partial?.originalCount}
       selectedValue={!selectionKey ? undefined : typeof selected === 'string' || typeof selected === 'number'
         || typeof selected === 'boolean' ? selected : null}
       onSelectionChange={selectionKey ? value => runtime.setField(selectionKey, value) : undefined}

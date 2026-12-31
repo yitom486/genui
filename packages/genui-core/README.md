@@ -18,6 +18,45 @@ const card = toInlinePresentGenUi('watch-time', parsed)
 - `parseGenUiPatchEnvelope` 解析更新。调用者按 `targetId` 定位卡片，`applyPresentGenUiPatch` 返回带 `ok` 标记的结果。
 - `createGenUiScopeStore` 创建隔离的内存状态。每个文档或会话使用独立实例。业务授权、工具执行与存储由宿主管理。
 
+## 数据完整性（0.1.8）
+
+每个 `state` 或组件 `props` 数组最多保留 500 个有效项。默认策略 `warn` 允许预览。输入 501 个数值时，`sum`、`count`、条件显隐和筛选只能使用保留下来的 500 项。要做全量统计，请在宿主先聚合，或在计算前拒绝截断。
+
+```ts
+import { parseGenUiStream } from '@yitom/genui-core'
+
+const result = parseGenUiStream(source, { closed: true, onArrayTruncation: 'reject' })
+for (const issue of result.diagnostics) {
+  if (issue.code === 'ARRAY_TRUNCATED') {
+    console.warn(issue.path, issue.originalCount, issue.retainedCount, issue.limit)
+  }
+}
+// reject 模式下，发生截断时 result.spec 为 null。流结束后 failed 为 true。
+```
+
+- `createGenUiStreamParser(options)`、`normalizeGenUiSpec(raw, options)` 和 `buildGenUiPresentResult(args, options)` 支持相同策略。对更新操作，传给 `applyGenUiPatch(base, patch, options)` 或 `applyPresentGenUiPatch(base, patch, options)`。拒绝时保留原卡片，由宿主处理返回的 `diagnostics`。
+- 默认模式下，流式结果从 `diagnostics` 读取，其他成功结果从 `warnings` 读取。归一化文档的 `spec.truncations` 记录仍有效的截断信息，`library.validate(spec)` 也会返回这些诊断。路径按拍平后的元素 ID 和规范字段名生成，例如 `elements.plot.props.data`。
+- 持久化和回放时请保留整个 spec。使用 Patch 替换状态字段或组件会重新核对相应的数量。只有已保留的数据可供回放，补全时需要宿主重新提供数据。
+- `onArrayTruncation` 只处理数组。要同时拒绝文本超过 8,000 个 UTF-16 码元（`TEXT_TRUNCATED`）或对象超过 200 个字段（`OBJECT_TRUNCATED`），改用 `onTruncation: 'reject'`。两项同时设置时，任一拒绝条件成立即拒绝。上限作用于 `state` 和组件 `props`，无法发现上游已丢失的记录。回放数量取自文档元数据，请勿用它替代源数据核对。
+
+## 计算诊断（0.1.8）
+
+```ts
+import { evaluateGenUiComputedDetailed, evaluateGenUiExprDetailed } from '@yitom/genui-core'
+
+const rate = evaluateGenUiExprDetailed('done / total', { done: 0, total: 0 })
+if (!rate.ok) console.warn(rate.diagnostic.code) // DIVISION_BY_ZERO
+
+const { scope, diagnostics } = evaluateGenUiComputedDetailed(
+  { rate: 'done / total', remaining: 'total - done' }, { done: 0, total: 0 },
+)
+// scope.remaining 为 0，scope 中没有 rate。diagnostics[0].path 为 computed.rate。
+```
+
+- 详细求值区分合法的零、除零、缺失字段、循环依赖、数值或语法错误及未知函数。原有 `evaluateGenUiExpr` 和 `evaluateGenUiComputed` 保持兼容行为，包括除零回退为 0。
+- 归一化时，超过 32 个有效派生字段，或去除首尾空白后超过 1,200 个 UTF-16 码元的 `computed` 公式或 `visibleWhen` 条件会产生 `EXPRESSION_LIMIT`。请拆分表达式。流式输入支持后续行更正派生字段。
+- `library.validate(spec)` 会检查默认状态下的计算与条件。宿主另有共享状态时，请自行合并后调用详细求值，并将返回的 `scope` 传给 `library.validate(spec, scope)`。此时需一并处理求值返回的 `diagnostics`。
+
 ## 按任务生成与审阅（0.1.7）
 
 宿主已知任务时可选择 `dashboard`、`comparison`、`form` 或 `guide`。`channel` 默认是 `inline`，用于带 `gen-ui` 围栏的 JSONL。`tool` 适用于 `present_gen_ui` 的扁平参数。前者去掉围栏后交给 `parseGenUiStream`，后者将 JSON 对象交给 `buildGenUiPresentResult`。

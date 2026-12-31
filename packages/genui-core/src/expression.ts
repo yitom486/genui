@@ -3,6 +3,33 @@
  * 供 `GenUiCard` 在客户端 0ms 实时联动计算衍生指标、图表数据与条件显隐。
  */
 
+import { GEN_UI_MAX_COMPUTED, GEN_UI_MAX_EXPR_CHARS } from './expression-limits.js'
+
+const messages = {
+  DIVISION_BY_ZERO: '除数或取模的基数为零',
+  MISSING_FIELD: '表达式引用了不存在的字段',
+  INVALID_NUMBER: '计算需要有效的有限数值',
+  INVALID_EXPRESSION: '表达式语法或结果无效',
+  UNKNOWN_FUNCTION: '函数未注册',
+  COMPUTED_CYCLE: '派生字段存在循环依赖',
+  EXPRESSION_LIMIT: '表达式长度、数量或复杂度超限',
+}
+export interface GenUiExpressionDiagnostic {
+  code: keyof typeof messages
+  path: string
+  message: string
+  hint?: string
+}
+
+class EvaluationError extends Error {
+  constructor(readonly code: keyof typeof messages) { super(messages[code]) }
+}
+
+function diagnostic(path: string, error: unknown): GenUiExpressionDiagnostic {
+  const code = error instanceof EvaluationError ? error.code : 'INVALID_EXPRESSION'
+  return { path, code, message: messages[code] }
+}
+
 const MAX_TOKENS = 512
 const MAX_DEPTH = 24
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -20,7 +47,7 @@ function tokenize(expr: string): Token[] {
   const n = expr.length
   while (i < n) {
     if (tokens.length >= MAX_TOKENS) {
-      throw new Error('Expression exceeds token limit')
+      throw new EvaluationError('EXPRESSION_LIMIT')
     }
     const ch = expr[i]!
     if (/\s/.test(ch)) {
@@ -219,7 +246,24 @@ class ExprParser {
   constructor(
     private readonly tokens: Token[],
     private readonly scope: Record<string, unknown>,
+    private strict = false,
   ) {}
+
+  private numeric(value: unknown) {
+    if (this.strict && !(typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value)) ||
+      (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))))) {
+      throw new EvaluationError('INVALID_NUMBER')
+    }
+    return toNum(value)
+  }
+
+  // Parse all branches for syntax, but report runtime errors only on the selected one.
+  private branch(enabled: boolean, read: () => unknown) {
+    const strict = this.strict
+    this.strict = strict && enabled
+    try { return read() } finally { this.strict = strict }
+  }
 
   private peek(): Token | undefined {
     return this.tokens[this.pos]
@@ -248,7 +292,7 @@ class ExprParser {
   }
 
   parse(depth = 0): unknown {
-    if (depth > MAX_DEPTH) throw new Error('Max expression depth exceeded')
+    if (depth > MAX_DEPTH) throw new EvaluationError('EXPRESSION_LIMIT')
     const val = this.parseTernary(depth)
     if (depth === 0 && this.pos < this.tokens.length) {
       throw new Error('Unexpected trailing tokens')
@@ -257,19 +301,19 @@ class ExprParser {
   }
 
   private parseTernary(depth: number): unknown {
-    if (depth > MAX_DEPTH) throw new Error('Max expression depth exceeded')
+    if (depth > MAX_DEPTH) throw new EvaluationError('EXPRESSION_LIMIT')
     const cond = this.parseOr(depth)
     if (!this.matchPunct('?')) return cond
-    const truthy = this.parseTernary(depth + 1)
+    const truthy = this.branch(Boolean(cond), () => this.parseTernary(depth + 1))
     if (!this.matchPunct(':')) throw new Error('Expected : in ternary')
-    const falsy = this.parseTernary(depth + 1)
+    const falsy = this.branch(!cond, () => this.parseTernary(depth + 1))
     return cond ? truthy : falsy
   }
 
   private parseOr(depth: number): unknown {
     let left = this.parseAnd(depth)
     while (this.matchOp('||')) {
-      const right = this.parseAnd(depth)
+      const right = this.branch(!left, () => this.parseAnd(depth))
       left = Boolean(left) || Boolean(right)
     }
     return left
@@ -278,7 +322,7 @@ class ExprParser {
   private parseAnd(depth: number): unknown {
     let left = this.parseEquality(depth)
     while (this.matchOp('&&')) {
-      const right = this.parseEquality(depth)
+      const right = this.branch(Boolean(left), () => this.parseEquality(depth))
       left = Boolean(left) && Boolean(right)
     }
     return left
@@ -303,10 +347,10 @@ class ExprParser {
   private parseRelational(depth: number): unknown {
     let left = this.parseAdditive(depth)
     while (true) {
-      if (this.matchOp('<')) left = toNum(left) < toNum(this.parseAdditive(depth))
-      else if (this.matchOp('<=')) left = toNum(left) <= toNum(this.parseAdditive(depth))
-      else if (this.matchOp('>')) left = toNum(left) > toNum(this.parseAdditive(depth))
-      else if (this.matchOp('>=')) left = toNum(left) >= toNum(this.parseAdditive(depth))
+      if (this.matchOp('<')) left = this.numeric(left) < this.numeric(this.parseAdditive(depth))
+      else if (this.matchOp('<=')) left = this.numeric(left) <= this.numeric(this.parseAdditive(depth))
+      else if (this.matchOp('>')) left = this.numeric(left) > this.numeric(this.parseAdditive(depth))
+      else if (this.matchOp('>=')) left = this.numeric(left) >= this.numeric(this.parseAdditive(depth))
       else break
     }
     return left
@@ -320,10 +364,10 @@ class ExprParser {
         if (typeof left === 'string' || typeof right === 'string') {
           left = `${left ?? ''}${right ?? ''}`
         } else {
-          left = toNum(left) + toNum(right)
+          left = this.numeric(left) + this.numeric(right)
         }
       } else if (this.matchOp('-')) {
-        left = toNum(left) - toNum(this.parseMultiplicative(depth))
+        left = this.numeric(left) - this.numeric(this.parseMultiplicative(depth))
       } else {
         break
       }
@@ -335,13 +379,15 @@ class ExprParser {
     let left = this.parseUnary(depth)
     while (true) {
       if (this.matchOp('*')) {
-        left = toNum(left) * toNum(this.parseUnary(depth))
+        left = this.numeric(left) * this.numeric(this.parseUnary(depth))
       } else if (this.matchOp('/')) {
-        const denom = toNum(this.parseUnary(depth))
-        left = denom === 0 ? 0 : toNum(left) / denom
+        const denom = this.numeric(this.parseUnary(depth))
+        if (this.strict && denom === 0) throw new EvaluationError('DIVISION_BY_ZERO')
+        left = denom === 0 ? 0 : this.numeric(left) / denom
       } else if (this.matchOp('%')) {
-        const denom = toNum(this.parseUnary(depth))
-        left = denom === 0 ? 0 : toNum(left) % denom
+        const denom = this.numeric(this.parseUnary(depth))
+        if (this.strict && denom === 0) throw new EvaluationError('DIVISION_BY_ZERO')
+        left = denom === 0 ? 0 : this.numeric(left) % denom
       } else {
         break
       }
@@ -350,15 +396,15 @@ class ExprParser {
   }
 
   private parseUnary(depth: number): unknown {
-    if (depth > MAX_DEPTH) throw new Error('Max expression depth exceeded')
+    if (depth > MAX_DEPTH) throw new EvaluationError('EXPRESSION_LIMIT')
     if (this.matchOp('!')) return !this.parseUnary(depth + 1)
-    if (this.matchOp('-')) return -toNum(this.parseUnary(depth + 1))
-    if (this.matchOp('+')) return toNum(this.parseUnary(depth + 1))
+    if (this.matchOp('-')) return -this.numeric(this.parseUnary(depth + 1))
+    if (this.matchOp('+')) return this.numeric(this.parseUnary(depth + 1))
     return this.parsePrimary(depth)
   }
 
   private parsePrimary(depth: number): unknown {
-    if (depth > MAX_DEPTH) throw new Error('Max expression depth exceeded')
+    if (depth > MAX_DEPTH) throw new EvaluationError('EXPRESSION_LIMIT')
     const tok = this.peek()
     if (!tok) throw new Error('Unexpected end of expression')
 
@@ -396,12 +442,24 @@ class ExprParser {
         const args: unknown[] = []
         if (!this.matchPunct(')')) {
           do {
-            args.push(this.parseTernary(depth + 1))
+            const enabled = name !== 'if' || args.length === 0 || (args.length === 1 ? Boolean(args[0]) : !args[0])
+            args.push(this.branch(enabled, () => this.parseTernary(depth + 1)))
           } while (this.matchPunct(','))
           if (!this.matchPunct(')')) throw new Error('Missing closing parenthesis in call')
         }
         const fn = Object.prototype.hasOwnProperty.call(BUILTINS, name) ? BUILTINS[name] : undefined
-        return fn ? fn(args) : undefined
+        if (this.strict) {
+          if (!fn) throw new EvaluationError('UNKNOWN_FUNCTION')
+          if (['sum', 'min', 'max'].includes(name)) {
+            for (const value of args.flat()) this.numeric(value)
+          } else if (['clamp', 'round', 'floor', 'ceil', 'abs', 'number'].includes(name)) {
+            if (!args.length || (name === 'clamp' && args.length < 3)) throw new EvaluationError('INVALID_NUMBER')
+            for (const value of args) this.numeric(value)
+          }
+        }
+        const result = fn?.(args)
+        if (this.strict && typeof result === 'number') this.numeric(result)
+        return result
       }
 
       if (FORBIDDEN_KEYS.has(name)) return undefined
@@ -419,6 +477,7 @@ class ExprParser {
           val = undefined
         }
       }
+      if (this.strict && val === undefined) throw new EvaluationError('MISSING_FIELD')
       return val
     }
 
@@ -434,6 +493,20 @@ export function evaluateGenUiExpr(expr: string, scope: Record<string, unknown>):
     return new ExprParser(tokens, scope).parse(0)
   } catch {
     return undefined
+  }
+}
+
+export function evaluateGenUiExprDetailed(expr: string, scope: Record<string, unknown>):
+  | { ok: true; value: unknown }
+  | { ok: false; diagnostic: GenUiExpressionDiagnostic } {
+  try {
+    if (expr.trim().length > GEN_UI_MAX_EXPR_CHARS) throw new EvaluationError('EXPRESSION_LIMIT')
+    const value = new ExprParser(tokenize(expr.trim()), scope, true).parse()
+    if (value === undefined) throw new EvaluationError('INVALID_EXPRESSION')
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new EvaluationError('INVALID_NUMBER')
+    return { ok: true, value }
+  } catch (error) {
+    return { ok: false, diagnostic: diagnostic('$', error) }
   }
 }
 
@@ -465,10 +538,28 @@ export function evaluateGenUiComputed(
   computed: Record<string, string> | undefined,
   state: Record<string, unknown>,
 ): Record<string, unknown> {
+  return compute(computed, state)
+}
+
+export function evaluateGenUiComputedDetailed(
+  computed: Record<string, string> | undefined, state: Record<string, unknown>,
+) {
+  const diagnostics: GenUiExpressionDiagnostic[] = []
+  const scope = compute(computed, state, diagnostics)
+  return { scope, diagnostics }
+}
+
+function compute(
+  computed: Record<string, string> | undefined, state: Record<string, unknown>,
+  issues?: GenUiExpressionDiagnostic[],
+) {
   if (!computed) return state
   const scope: Record<string, unknown> = { ...state }
-  const entries = Object.entries(computed)
-    .slice(0, 32)
+  const all = Object.entries(computed)
+  if (issues && all.length > GEN_UI_MAX_COMPUTED) {
+    issues.push(diagnostic('computed', new EvaluationError('EXPRESSION_LIMIT')))
+  }
+  const entries = all.slice(0, GEN_UI_MAX_COMPUTED)
     .filter(([key, expr]) => Boolean(key && !FORBIDDEN_KEYS.has(key) && typeof expr === 'string' && expr.trim()))
   if (entries.length === 0) return scope
 
@@ -478,11 +569,15 @@ export function evaluateGenUiComputed(
 
   for (const [key, expr] of entries) {
     try {
+      if (issues && expr.trim().length > GEN_UI_MAX_EXPR_CHARS) throw new EvaluationError('EXPRESSION_LIMIT')
       const tokens = tokenize(expr.trim())
       tokenMap.set(key, tokens)
-      depsMap.set(key, extractComputedDeps(tokens, computedKeys, key))
-    } catch {
-      // Skip malformed expression without poisoning sibling keys
+      depsMap.set(key, extractComputedDeps(tokens, computedKeys, !issues || Object.hasOwn(state, key) ? key : ''))
+    } catch (error) {
+      if (issues) {
+        delete scope[key]
+        issues.push(diagnostic('computed.' + key, error))
+      }
     }
   }
 
@@ -516,13 +611,20 @@ export function evaluateGenUiComputed(
     if (tokenMap.has(key)) visit(key)
   }
 
+  if (issues) {
+    for (const key of cycleKeys) {
+      delete scope[key]
+      issues.push(diagnostic('computed.' + key, new EvaluationError('COMPUTED_CYCLE')))
+    }
+  }
   for (const key of ordered) {
     const tokens = tokenMap.get(key)
     if (!tokens) continue
     try {
-      const val = new ExprParser(tokens, scope).parse(0)
+      const val = new ExprParser(tokens, scope, Boolean(issues)).parse(0)
       if (typeof val === 'number') {
         if (Number.isFinite(val)) scope[key] = val
+        else if (issues) throw new EvaluationError('INVALID_NUMBER')
       } else if (
         typeof val === 'string' ||
         typeof val === 'boolean' ||
@@ -530,9 +632,12 @@ export function evaluateGenUiComputed(
         Array.isArray(val)
       ) {
         scope[key] = val
+      } else if (issues) throw new EvaluationError('INVALID_EXPRESSION')
+    } catch (error) {
+      if (issues) {
+        delete scope[key]
+        issues.push(diagnostic('computed.' + key, error))
       }
-    } catch {
-      // Runtime parse failure skips only this key
     }
   }
   return scope

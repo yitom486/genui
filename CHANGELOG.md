@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.1.8（2026-12-31）
+
+- Core 对状态和组件属性中超过 500 项的数组报告 `ARRAY_TRUNCATED`。诊断包含字段路径、输入数量、保留数量和上限。流式更新、工具调用和 Patch 保留仍然有效的诊断。
+- React 卡片提示数据不完整，图表区分原始输入和实际展示数量，表格说明排序及筛选范围。需要完整数组时可选择 `onArrayTruncation: 'reject'`。
+- 超过 8,000 个 UTF-16 码元的文本和超过 200 个字段的对象也会报告截断。通过 `onTruncation: 'reject'` 可统一拒绝三种截断。
+- 新增 `evaluateGenUiExprDetailed`、`evaluateGenUiComputedDetailed` 和可选的 React `strictComputed`。超长条件、超长公式和超过 32 项的派生字段会报错。默认校验会检查派生字段和显隐条件。
+- CI 和发布前检查覆盖四个离线示例的浏览器交互、150 个评测参考用例及连续 50 个组件的渲染。新增[本地模型评测](benchmark/README.md)，分别报告解析、校验、渲染和业务正确性。
+
 ## 0.1.7（2026-12-30）
 
 - `buildGenUiPrompt` 与 `library.promptFor` 按数据看板、方案对比、交互表单和步骤指南选择组件说明。`genUiExample` 可以直接提供正文 JSONL 或工具参数示例。

@@ -16,6 +16,7 @@ export interface GenUiChartSeries {
 export type ChartValue = string | number | boolean | null
 
 export interface GenUiChartProps {
+  originalCount?: number
   selectedValue?: ChartValue
   onSelectionChange?: (value: ChartValue) => void
   chartType?: string
@@ -131,7 +132,8 @@ export function GenUiChart(props: GenUiChartProps) {
     <div className="min-w-0 space-y-1.5">
       {chart}
       <p className="text-xs text-muted-foreground">
-        仅显示前 {limit} 条，共 {rows.length} 条。图中统计仅包含显示的数据。
+        仅显示前 {limit} 条，{props.originalCount && props.originalCount > rows.length
+          ? `原始输入 ${props.originalCount} 条` : `共 ${rows.length} 条`}。图中统计仅包含显示的数据。
       </p>
     </div>
   )

@@ -1,0 +1,94 @@
+# GenUI 本地生成评测
+
+这套评测检查模型能否按指定的数据和交互规则生成卡片。任务使用中文和合成数据，不会提交表单、调用宿主工具或请求模型 API。CI 运行参考输入、错误反例和浏览器渲染检查。真实推理需自行准备本地 GGUF 文件。
+
+## 复现
+
+在仓库根目录运行。浏览器安装方法见[开发与测试](../README.md#开发与测试)。
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun run check:benchmark
+
+# Linux x64，推理依赖只安装在忽略目录中
+mkdir -p dist/eval
+npm install --prefix dist/eval --omit=optional --ignore-scripts node-llama-cpp@3.22.5 @node-llama-cpp/linux-x64@3.22.5
+export GENUI_LLAMA_DIR=dist/eval
+
+# 每个模型和提示词版本使用独立输出文件
+bun run bench:generate dist/eval/qwen.gguf dist/eval/qwen.jsonl
+bun run bench:generate dist/eval/smol.gguf dist/eval/smol.jsonl
+bun run bench:report dist/eval/qwen.jsonl dist/eval/smol.jsonl
+
+# 每类前三题，和默认提示词的相同子集配对
+bun run bench:generate dist/eval/qwen.gguf dist/eval/qwen-compact.jsonl 3 compact
+bun run bench:report --per-class=3 dist/eval/qwen.jsonl dist/eval/qwen-compact.jsonl
+
+# 独立的 50 组件连续输出测试
+bun run bench:series dist/eval/qwen.gguf
+```
+
+推理采用 CPU、5 线程、4,096 上下文、温度 0、种子 42，每题最多 256 个输出 token。每题创建独立会话，同一进程可复用前缀缓存。生成器逐题追加 JSONL，原命令可续跑。切换权重、用例、提示词或生成参数时须换新文件名。报告拒绝重复、混合或未知用例，缺题时打印部分结果并返回非零退出码。
+
+其他推理后端可按相同格式写入文件并调用报告脚本。必填字段为 `model`、任务 `id`、原始回复 `text`。可选字段有 `profile`（缺省为 `default`）、`stop`、`inputTokens`、`outputTokens`、`elapsedMs`、`firstParsedMs`。回复不得先修复或重试。原始文件留在本地，提交前请检查是否含敏感信息。
+
+## 任务与判分
+
+[任务集](tasks.mjs)将七种模板参数化为 150 题。每个模板在多个编号、业务标签和数值上重复，不能视作 150 个独立场景。默认使用 SDK 的四种任务提示，联动与工具使用表单提示，纠错使用看板提示。
+
+| 类别 | 题数 | 必查内容 |
+|---|---:|---|
+| 数据看板 | 30 | 柱状图键名、两天数据、总和及标签 |
+| 方案对比 | 20 | A、B 方案标签和唯一对比行的名称、左右值 |
+| 表单 | 25 | 滑块范围、步长、初值和两次取值的总价 |
+| 步骤 | 15 | 步骤顺序、内容和末步编号 |
+| 共享状态 | 15 | 作用域、无本地初值和两组外部输入的结果 |
+| 工具 | 15 | 按钮、名称和精确参数，仅检查声明 |
+| 纠错 | 30 | 修正图表类型及大小写并保留源数据 |
+
+[判分器](score.mjs)移除一层完整代码围栏，使用 Core 闭合解析，拒绝截断和行级错误。单根拍平等兼容归一化允许通过。`parsed` 计可解析题数，`valid` 计详细求值与组件校验都无诊断的题数，`rendered` 计服务端渲染有卡片字段和非空文本的题数。后两项独立统计。文字判定可能漏掉纯图形卡片。
+
+`correct` 要求校验、渲染和指定字段断言同时通过。断言只覆盖明列的字段，不衡量可读性和审美。动态结果用两组状态核验，无法证明任意输入都正确。每份可解析结果仅尝试一次 `repairGenUiSpec`。首次失败后转为正确计入 `recovered`，修复后总通过数为 `final`。无法解析的 JSON 不进入组件修复。
+
+计时和 token 列取有效样本的算术平均值。`capped` 统计命中输出上限的题数。`firstParsedMs` 记录原始流第一次产出预览 spec 的时间，可能只是部分内容。无预览的题目不参与均值，分母见 `firstParsedSamples`。本地 token 计数来自推理器实际处理量，受缓存影响。未测 OpenUI 对照或供应商计费。
+
+## 0.1.8 实测
+
+本次使用 Node 26.13.1 和 node-llama-cpp 3.22.5。模型来源和本地文件 SHA-256 如下。
+
+- [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf) · `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`
+- [SmolLM2-360M-Instruct Q8_0](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF/blob/main/smollm2-360m-instruct-q8_0.gguf) · `48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201`
+
+### 默认提示词
+
+| 模型 | 题数 | 解析 | 校验 | 渲染 | 首次正确 | 修复挽回 | 最终正确 | 达到输出上限 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen | 150 | 102 | 78 | 102 | 0 | 0 | 0 | 4 |
+| SmolLM2 | 150 | 66 | 34 | 58 | 0 | 0 | 0 | 56 |
+
+| 模型 | 平均输入处理量 | 平均输出处理量 | 平均耗时 | 平均首次可解析时间 | 有预览的样本 |
+|---|---:|---:|---:|---:|---:|
+| Qwen | 96 | 102 | 5,025 ms | 2,874 ms | 127 |
+| SmolLM2 | 143 | 180 | 7,320 ms | 4,122 ms | 109 |
+
+两个小模型均未完整通过默认提示下的业务断言。抽查 Qwen 的 comparison-2，模型给出了 16 和 31，却把方案 A、B 换成了阅读日程，并给步数加上了“页”。guide-3 的三个步骤标题都正确，末步漏掉了指定编号。前缀出现预览后，后续行仍可能出错。SmolLM2 有 56 题触及生成上限，不能把所有失败都归因于协议或提示词。
+
+### 短提示词对照
+
+每类取前三题，复用默认组相同编号的结果。实验组改用[七种专用示例](compact.mjs)，每类只给一个简短结构。示例不填入本题数值。该实验在查看默认结果后设计，样本也与默认组重叠。
+
+| 模型与提示 | 题数 | 解析 | 校验 | 渲染 | 首次正确 | 修复挽回 | 最终正确 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen 默认 | 21 | 13 | 12 | 13 | 0 | 0 | 0 |
+| Qwen 短提示 | 21 | 14 | 7 | 14 | 3 | 1 | 4 |
+| SmolLM2 默认 | 21 | 11 | 6 | 10 | 0 | 0 | 0 |
+| SmolLM2 短提示 | 21 | 20 | 17 | 17 | 4 | 0 | 4 |
+
+Qwen 的三次首次成功都来自工具声明，另有一个图表别名被修正。它的校验通过率同时下降。短提示需要提前知道目标组件形态，仅用作实验对照。SDK 保持默认提示词。结果只适用于本次模型、量化、中文任务、输出上限及判分规则。
+
+### 连续输出
+
+[连续测试](series.mjs)使用单独的简短提示，要求从 t1 到 t50 每行生成一条带编号的 Text。输出上限为 2,800 token。两个模型都自行停止，只给出了第一条记录。Qwen 输出 1 行，严格按行通过 1/50。SmolLM2 把第一个对象排成 7 行，严格按行通过 0/50。两次输出均可归一化为一个组件。另用确定性参考流验证浏览器 DOM 中 50 条记录的文本和顺序。
+
+从开始推理到 Chrome 卡片字段出现非空可见文字，Qwen 约 5,363 ms，SmolLM2 约 7,997 ms。每个模型仅一次，均在输出结束后首次显示。检查经过两次动画帧回调，包含浏览器通信和调度开销，不含模型加载。测试期间有其他 CPU 负载，时间只供复现实验参考。

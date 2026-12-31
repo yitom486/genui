@@ -11,15 +11,21 @@
 import { genUiExample, promptProfile, type GenUiPromptOptions } from './prompt-profiles.js'
 export { genUiExample, type GenUiPromptOptions } from './prompt-profiles.js'
 import { expandPanels, withoutChildren } from './panel-content.js'
+import type { GenUiExpressionDiagnostic } from './expression.js'
+import { GEN_UI_MAX_COMPUTED, GEN_UI_MAX_EXPR_CHARS } from './expression-limits.js'
+import {
+  childAudit, fieldPath, GEN_UI_MAX_ARRAY_ITEMS, previousCounts, propsPath, reportLimit, under,
+  GEN_UI_MAX_OBJECT_FIELDS, GEN_UI_MAX_TEXT_CHARS, rejectsGenUiTruncation,
+  type DataAudit, type GenUiTruncation, type GenUiLimitOptions,
+} from './data-limits.js'
+export { GEN_UI_MAX_ARRAY_ITEMS, GEN_UI_MAX_OBJECT_FIELDS, GEN_UI_MAX_TEXT_CHARS, rejectsGenUiTruncation, type GenUiArrayTruncation, type GenUiTruncation, type GenUiLimitOptions } from './data-limits.js'
 
 export const GEN_UI_MAX_BYTES = 64 * 1024
 export const GEN_UI_MAX_ELEMENTS = 250
 export const GEN_UI_MAX_DEPTH = 14
 export const GEN_UI_MAX_ID_CHARS = 80
-export const GEN_UI_MAX_TEXT_CHARS = 8000
 export const GEN_UI_MAX_SUBMIT_BYTES = 8 * 1024
-export const GEN_UI_MAX_COMPUTED = 32
-export const GEN_UI_MAX_EXPR_CHARS = 1200
+export { GEN_UI_MAX_COMPUTED, GEN_UI_MAX_EXPR_CHARS }
 
 export const GEN_UI_BUILTIN_TYPES = [
   'Stack',
@@ -105,6 +111,8 @@ export interface GenUiElement {
 export interface GenUiSpec {
   root: string
   elements: Record<string, GenUiElement>
+  /** Active data truncations, including those inherited from a previous snapshot. */
+  truncations?: GenUiTruncation[]
   /** 交互控件初始状态（按控件 id 索引） */
   state?: Record<string, unknown>
   /** 可选本地 0ms 衍生计算表达式映射（随控件交互实时重算，无需请求大模型） */
@@ -113,7 +121,20 @@ export interface GenUiSpec {
   sharedScope?: string
 }
 
-export interface GenUiDiagnostic {
+/** Only attribute counts to the original array, never to a later runtime override. */
+export function getGenUiRowTruncation(spec: GenUiSpec, id: string, field: 'data' | 'rows', rows: unknown) {
+  if (!spec.truncations || !Array.isArray(rows)) return
+  const path = spec.elements[id]?.props?.[field] === rows
+    ? propsPath(id) + '.' + field
+    : undefined
+  if (path) return spec.truncations.find(issue => issue.path === path)
+  for (const [key, value] of Object.entries(spec.state ?? {})) {
+    if (value === rows) return spec.truncations.find(issue => issue.path === fieldPath('state', key))
+  }
+}
+
+export type GenUiDiagnostic = GenUiTruncation | GenUiExpressionDiagnostic | {
+  code?: undefined
   path: string
   message: string
   hint?: string
@@ -124,6 +145,7 @@ export type GenUiNormalizeResult =
   | { ok: false; error: string; diagnostics: GenUiDiagnostic[] }
 
 export interface GenUiPatch {
+  truncations?: GenUiTruncation[]
   title?: string
   summary?: string | null
   chrome?: GenUiChrome | null
@@ -162,60 +184,78 @@ export function isPlainGenUiObject(value: unknown): value is Record<string, unkn
 }
 
 /** 递归清洗纯 JSON 数据：去除原型污染键与非法值，限制深度防畸形载荷。 */
-export function sanitizeGenUiJsonValue(value: unknown, depth = 0): unknown {
+export function sanitizeGenUiJsonValue(value: unknown, depth = 0, audit?: DataAudit): unknown {
   if (depth > 16) return undefined
   if (value === null || typeof value === 'boolean') return value
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
   if (typeof value === 'string') {
+    if (audit) reportLimit(audit, 'TEXT_TRUNCATED', value.length, Math.min(value.length, GEN_UI_MAX_TEXT_CHARS))
     return value.length > GEN_UI_MAX_TEXT_CHARS ? value.slice(0, GEN_UI_MAX_TEXT_CHARS) : value
   }
   if (Array.isArray(value)) {
     const out: unknown[] = []
-    for (let i = 0; i < value.length && out.length < 500; i += 1) {
-      const cleaned = sanitizeGenUiJsonValue(value[i], depth + 1)
+    for (let i = 0; i < value.length && out.length < GEN_UI_MAX_ARRAY_ITEMS; i += 1) {
+      const item = value[i]
+      const cleaned = sanitizeGenUiJsonValue(item, depth + 1, childAudit(audit, out.length, item))
       if (cleaned !== undefined) out.push(cleaned)
     }
+    if (audit) reportLimit(audit, 'ARRAY_TRUNCATED', value.length, out.length)
     return out
   }
   if (isPlainGenUiObject(value)) {
     const out: Record<string, unknown> = {}
     let count = 0
-    for (const [k, v] of Object.entries(value)) {
-      if (FORBIDDEN_GEN_UI_KEYS.has(k) || count >= 200) continue
-      const cleaned = sanitizeGenUiJsonValue(v, depth + 1)
+    const fields = Object.entries(value)
+    for (const [k, v] of fields) {
+      if (count >= GEN_UI_MAX_OBJECT_FIELDS) break
+      if (FORBIDDEN_GEN_UI_KEYS.has(k)) continue
+      const cleaned = sanitizeGenUiJsonValue(v, depth + 1, childAudit(audit, k, v))
       if (cleaned !== undefined) {
         out[k] = cleaned
         count += 1
       }
     }
+    if (audit) reportLimit(audit, 'OBJECT_TRUNCATED', fields.length, count)
     return out
   }
   return undefined
 }
 
-export function sanitizeGenUiRecord(value: unknown): Record<string, unknown> | undefined {
+export function sanitizeGenUiRecord(value: unknown, audit?: DataAudit): Record<string, unknown> | undefined {
   if (!isPlainGenUiObject(value)) return undefined
-  const cleaned = sanitizeGenUiJsonValue(value, 0)
+  const cleaned = sanitizeGenUiJsonValue(value, 0, audit)
   return isPlainGenUiObject(cleaned) ? cleaned : undefined
 }
 
 export function sanitizeGenUiComputed(
   rawComputed: unknown,
+  diagnostics?: GenUiDiagnostic[],
 ): Record<string, string> | undefined {
   if (!isPlainGenUiObject(rawComputed)) return undefined
   const cleanedComputed: Record<string, string> = {}
   let count = 0
   for (const [rawKey, rawExpr] of Object.entries(rawComputed)) {
-    if (count >= GEN_UI_MAX_COMPUTED) break
     const key = rawKey.trim()
     if (!key || key.length > GEN_UI_MAX_ID_CHARS || FORBIDDEN_GEN_UI_KEYS.has(key)) continue
     if (typeof rawExpr !== 'string') continue
     const expr = rawExpr.trim()
     if (!expr) continue
-    cleanedComputed[key] = expr.slice(0, GEN_UI_MAX_EXPR_CHARS)
+    if (count >= GEN_UI_MAX_COMPUTED) {
+      diagnostics?.push({ code: 'EXPRESSION_LIMIT', path: 'computed', message: `派生字段不能超过 ${GEN_UI_MAX_COMPUTED} 个` })
+      break
+    }
+    if (expr.length > GEN_UI_MAX_EXPR_CHARS) {
+      diagnostics?.push(expressionLimit(fieldPath('computed', key)))
+      continue
+    }
+    cleanedComputed[key] = expr
     count += 1
   }
   return Object.keys(cleanedComputed).length > 0 ? cleanedComputed : undefined
+}
+
+function expressionLimit(path: string): GenUiExpressionDiagnostic {
+  return { code: 'EXPRESSION_LIMIT', path, message: `表达式不能超过 ${GEN_UI_MAX_EXPR_CHARS} 个字符` }
 }
 
 /** 归一化高频属性别名，不破坏已有规范字段。 */
@@ -410,6 +450,7 @@ export function flattenGenUiElementIntoMap(
   warnings: GenUiDiagnostic[],
   elementPath: string,
   depth = 1,
+  previous?: ReadonlyMap<string, number>,
 ): GenUiDiagnostic | null {
   if (depth > GEN_UI_MAX_DEPTH) {
     return {
@@ -444,16 +485,35 @@ export function flattenGenUiElementIntoMap(
     }
   }
 
+  const path = propsPath(id)
+  let counts = previous
   const expanded = expandPanels(rawEl, field => warnings.push({
     path: elementPath + '.props.' + field, message: '无法识别面板内容',
     hint: '请提供文本、带有 type 的组件，或由两者组成的数组',
-  }))
-  const sanitizedProps = sanitizeGenUiRecord(expanded.props)
+  }), (field, count) => {
+    counts = new Map(previous).set('ARRAY_TRUNCATED:' + fieldPath(path, field), count)
+  })
+  const issues: GenUiTruncation[] = []
+  // Validate before the general text cap can remove part of a condition.
+  let rawProps = expanded.props
+  if (isPlainGenUiObject(rawProps) && typeof rawProps.visibleWhen === 'string') {
+    const condition = rawProps.visibleWhen.trim()
+    if (condition.length > GEN_UI_MAX_EXPR_CHARS) return expressionLimit(path + '.visibleWhen')
+    if (rawProps.visibleWhen.length > GEN_UI_MAX_TEXT_CHARS) rawProps = { ...rawProps, visibleWhen: condition }
+  }
+  const sanitizedProps = sanitizeGenUiRecord(rawProps, { path, issues, previous: counts })
+  // Canonical paths must also match after aliases have been removed on replay.
+  const alias = type === 'Chart' && sanitizedProps?.data === undefined ? ['rows', 'data']
+    : type === 'Table' && sanitizedProps?.rows === undefined ? ['data', 'rows'] : undefined
+  for (const issue of issues) {
+    if (alias && under(issue.path, path + '.' + alias[0])) {
+      issue.path = path + '.' + alias[1] + issue.path.slice(path.length + 1 + alias[0].length)
+    }
+    warnings.push(issue)
+  }
   const props = normalizeGenUiElementProps(type, sanitizedProps, elementPath, warnings)
-  const visibleWhen =
-    typeof rawEl.visibleWhen === 'string' && rawEl.visibleWhen.trim()
-      ? rawEl.visibleWhen.trim().slice(0, GEN_UI_MAX_EXPR_CHARS)
-      : undefined
+  const visibleWhen = typeof rawEl.visibleWhen === 'string' ? rawEl.visibleWhen.trim() : undefined
+  if (visibleWhen && visibleWhen.length > GEN_UI_MAX_EXPR_CHARS) return expressionLimit(elementPath + '.visibleWhen')
 
   const rawChildrenInput =
     Array.isArray(expanded.children)
@@ -480,6 +540,7 @@ export function flattenGenUiElementIntoMap(
           warnings,
           `${elementPath}.children[${i}]`,
           depth + 1,
+          previous,
         )
         if (err) return err
         resolvedChildren.push(cid)
@@ -502,7 +563,7 @@ export function flattenGenUiElementIntoMap(
  * 支持嵌套树自动拍平、属性别名归一化、缺省 `root` 推断；
  * 拒绝场景仅限真正不可渲染或危险的结构（显式无效 root、空表、环、超深、超 250 元素、超 64KiB）。
  */
-export function normalizeGenUiSpec(raw: unknown): GenUiNormalizeResult {
+export function normalizeGenUiSpec(raw: unknown, options: GenUiLimitOptions = {}): GenUiNormalizeResult {
   if (!isPlainGenUiObject(raw)) {
     return {
       ok: false,
@@ -512,6 +573,7 @@ export function normalizeGenUiSpec(raw: unknown): GenUiNormalizeResult {
   }
 
   const warnings: GenUiDiagnostic[] = []
+  const previous = previousCounts(raw.truncations)
   let source = raw
 
   // 单根嵌套树：直接传入 { type, props?, children?, state?, computed? } 而无 elements
@@ -582,6 +644,7 @@ export function normalizeGenUiSpec(raw: unknown): GenUiNormalizeResult {
       warnings,
       `elements.${id}`,
       1,
+      previous,
     )
     if (err) {
       return {
@@ -680,12 +743,22 @@ export function normalizeGenUiSpec(raw: unknown): GenUiNormalizeResult {
     }
   }
 
-  const state = sanitizeGenUiRecord(source.state)
-  const computed = sanitizeGenUiComputed(source.computed)
+  const stateIssues: GenUiTruncation[] = []
+  const state = sanitizeGenUiRecord(source.state, { path: 'state', issues: stateIssues, previous })
+  warnings.push(...stateIssues)
+  const truncations = warnings.filter(issue => 'retainedCount' in issue)
+  const rejected = truncations.find(issue => rejectsGenUiTruncation(options, issue))
+  if (rejected) {
+    return { ok: false, error: rejected.message, diagnostics: truncations }
+  }
+  const errors: GenUiDiagnostic[] = []
+  const computed = sanitizeGenUiComputed(source.computed, errors)
+  if (errors.length) return { ok: false, error: errors[0].message, diagnostics: errors }
   const sharedScope = normalizeGenUiSharedScope(source.sharedScope)
   const spec: GenUiSpec = {
     root,
     elements,
+    ...(truncations.length ? { truncations } : {}),
     ...(state && Object.keys(state).length > 0 ? { state } : {}),
     ...(computed ? { computed } : {}),
     ...(sharedScope ? { sharedScope } : {}),
@@ -705,11 +778,24 @@ export function normalizeGenUiSpec(raw: unknown): GenUiNormalizeResult {
     }
   }
 
-  return warnings.length > 0 ? { ok: true, value: spec, warnings } : { ok: true, value: spec }
+  return warnings.length ? { ok: true, value: spec, warnings } : { ok: true, value: spec }
+}
+
+/** State patches replace whole top-level fields. Keep counts for untouched fields only. */
+export function mergeGenUiStatePatch(
+  target: Record<string, unknown>, input: unknown, current: GenUiTruncation[], prior?: unknown,
+) {
+  const issues: GenUiTruncation[] = []
+  const patch = sanitizeGenUiRecord(input, { path: 'state', issues, previous: previousCounts(prior) })
+  if (!patch) return current
+  Object.assign(target, patch)
+  if (!current.length) return issues
+  const fields = Object.keys(patch).map(key => fieldPath('state', key))
+  return [...current.filter(issue => !fields.some(field => under(issue.path, field))), ...issues]
 }
 
 /** 对已有合法 `GenUiSpec` 执行局部增量更新并再次经过完整安全校验。 */
-export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormalizeResult {
+export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown, options: GenUiLimitOptions = {}): GenUiNormalizeResult {
   if (!isPlainGenUiObject(rawPatch)) {
     return {
       ok: false,
@@ -729,6 +815,7 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
   }
 
   const nextElements: Record<string, unknown> = {}
+  const replaced = new Set(removedSet)
   for (const [id, element] of Object.entries(base.elements)) {
     if (!removedSet.has(id)) nextElements[id] = removedSet.size ? withoutChildren(element, removedSet) : element
   }
@@ -738,14 +825,14 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
       const id = rawId.trim()
       if (!isValidGenUiId(id)) continue
       nextElements[id] = rawEl
+      replaced.add(id)
     }
   }
 
-  let nextState: Record<string, unknown> | undefined = base.state ? { ...base.state } : undefined
-  const sanitizedStatePatch = sanitizeGenUiRecord(rawPatch.state)
-  if (sanitizedStatePatch) {
-    nextState = { ...(nextState ?? {}), ...sanitizedStatePatch }
-  }
+  const nextState = { ...base.state }
+  const paths = Array.from(replaced, propsPath)
+  const inherited = base.truncations?.filter(issue => !paths.some(path => under(issue.path, path))) ?? []
+  const truncations = mergeGenUiStatePatch(nextState, rawPatch.state, inherited, rawPatch.truncations)
 
   let nextComputed: Record<string, string> | undefined = base.computed ? { ...base.computed } : undefined
   if (isPlainGenUiObject(rawPatch.computed)) {
@@ -756,7 +843,7 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
       if (rawExpr === null) {
         delete mergedComputed[key]
       } else if (typeof rawExpr === 'string' && rawExpr.trim()) {
-        mergedComputed[key] = rawExpr.trim().slice(0, GEN_UI_MAX_EXPR_CHARS)
+        mergedComputed[key] = rawExpr.trim()
       }
     }
     nextComputed = Object.keys(mergedComputed).length > 0 ? mergedComputed : undefined
@@ -770,10 +857,11 @@ export function applyGenUiPatch(base: GenUiSpec, rawPatch: unknown): GenUiNormal
   return normalizeGenUiSpec({
     root: nextRoot,
     elements: nextElements,
+    truncations,
     ...(nextState && Object.keys(nextState).length > 0 ? { state: nextState } : {}),
     ...(nextComputed ? { computed: nextComputed } : {}),
     ...(base.sharedScope ? { sharedScope: base.sharedScope } : {}),
-  })
+  }, options)
 }
 
 export const GEN_UI_BUILTIN_CATALOG_META: readonly GenUiCatalogComponentMeta[] = [

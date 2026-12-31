@@ -3,7 +3,9 @@ import {
   FORBIDDEN_GEN_UI_KEYS,
   GEN_UI_CHROME_MODES,
   normalizeGenUiSpec,
-  sanitizeGenUiRecord,
+  mergeGenUiStatePatch,
+  type GenUiDiagnostic,
+  type GenUiLimitOptions,
   type GenUiChrome,
   type GenUiPatch,
   type GenUiSpec,
@@ -94,13 +96,18 @@ export interface PresentGenUiPatchEnvelope {
   patch: GenUiPatch
 }
 
+type PresentResult =
+  | { ok: true; value: PresentGenUi; warnings?: GenUiDiagnostic[] }
+  | { ok: false; error: string; diagnostics?: GenUiDiagnostic[] }
+
 /**
  * 直接从工具参数构造标准 `PresentGenUi` 信封（零宿主快照往返，适用于任意 MCP 服务端）。
  * 若提供 `targetId`（或 `id`），复用该卡片 ID 以支持整卡原地更新。
  */
 export function buildGenUiPresentResult(
   args: Record<string, unknown>,
-): { ok: true; value: PresentGenUi } | { ok: false; error: string } {
+  options: GenUiLimitOptions = {},
+): PresentResult {
   const title = asTrimmedString(args.title, PRESENT_MAX_TITLE_CHARS)
   if (!title) return { ok: false, error: 'title 不能为空且不超过 200 字' }
   const summary = asOptionalText(args.summary, PRESENT_MAX_TEXT_CHARS)
@@ -134,10 +141,11 @@ export function buildGenUiPresentResult(
       : {
           root: args.root,
           elements: args.elements,
+          truncations: args.truncations,
           state: args.state,
           ...(args.computed !== undefined ? { computed: args.computed } : {}),
         }
-  const normalized = normalizeGenUiSpec({ sharedScope: args.sharedScope, ...specSource })
+  const normalized = normalizeGenUiSpec({ sharedScope: args.sharedScope, ...specSource }, options)
   if (!normalized.ok) return normalized
 
   const canonical = JSON.stringify({
@@ -159,7 +167,7 @@ export function buildGenUiPresentResult(
   }
   const sizeErr = presentResultSizeError(result)
   if (sizeErr) return { ok: false, error: sizeErr }
-  return { ok: true, value: result }
+  return { ok: true, value: result, ...(normalized.warnings && { warnings: normalized.warnings }) }
 }
 
 /** 解析并校验 `gen-ui-patch` 增量补丁信封。 */
@@ -198,9 +206,10 @@ export function parseGenUiPatchEnvelope(value: unknown): PresentGenUiPatchEnvelo
   if (typeof rawPatch.root === 'string' && rawPatch.root.trim()) {
     patch.root = rawPatch.root.trim()
   }
-  const sanitizedState = sanitizeGenUiRecord(rawPatch.state)
-  if (sanitizedState) {
-    patch.state = sanitizedState
+  if (isRecord(rawPatch.state) && !Array.isArray(rawPatch.state)) {
+    patch.state = {}
+    const issues = mergeGenUiStatePatch(patch.state, rawPatch.state, [], rawPatch.truncations)
+    if (issues.length) patch.truncations = issues
   }
   if (isRecord(rawPatch.computed) && !Array.isArray(rawPatch.computed)) {
     const comp: Record<string, string | null> = {}
@@ -234,7 +243,8 @@ export function parseGenUiPatchEnvelope(value: unknown): PresentGenUiPatchEnvelo
 export function applyPresentGenUiPatch(
   base: PresentGenUi,
   rawPatch: unknown,
-): { ok: true; value: PresentGenUi } | { ok: false; error: string } {
+  options: GenUiLimitOptions = {},
+): PresentResult {
   const patchObj =
     isRecord(rawPatch) && rawPatch.kind === 'gen-ui-patch' && isRecord(rawPatch.patch)
       ? (rawPatch.patch as GenUiPatch)
@@ -243,8 +253,8 @@ export function applyPresentGenUiPatch(
         : null
   if (!patchObj) return { ok: false, error: 'gen-ui-patch 格式无效' }
 
-  const specRes = applyGenUiPatch(base.spec, patchObj)
-  if (!specRes.ok) return { ok: false, error: specRes.error }
+  const specRes = applyGenUiPatch(base.spec, patchObj, options)
+  if (!specRes.ok) return specRes
 
   const nextTitle =
     typeof patchObj.title === 'string' && patchObj.title.trim()
@@ -284,7 +294,7 @@ export function applyPresentGenUiPatch(
   }
   const sizeErr = presentResultSizeError(updated)
   if (sizeErr) return { ok: false, error: sizeErr }
-  return { ok: true, value: updated }
+  return { ok: true, value: updated, ...(specRes.warnings && { warnings: specRes.warnings }) }
 }
 
 export function tryParseJson(text: string): unknown {

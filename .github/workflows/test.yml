@@ -20,6 +20,7 @@ jobs:
       - run: bun run typecheck
       - run: bun run lint:ext
       - run: bun run test -- --maxWorkers=2
-      - run: bun run demo
+      - run: bun run test:browser
+      - run: bun run check:benchmark
       - run: bun run check:release
       - run: bash scripts/check-packages.sh
